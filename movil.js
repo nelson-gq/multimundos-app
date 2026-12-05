@@ -1,0 +1,1061 @@
+// Multimundos móvil - app para el celular (se instala desde el navegador).
+// Usa lo mismo que el programa de la PC: la nube (nube.js), el cálculo de cuotas (logica.js)
+// y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
+'use strict';
+
+const VERSION_MOVIL = '1.0.0';
+
+/* =========================================================
+   Utilidades
+   ========================================================= */
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtPesos = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const pesos = (n) => fmtPesos.format(Number(n) || 0);
+const fecha = (s) => (s ? s.split('-').reverse().join('/') : '—');
+const fechaCorta = (s) => (s ? s.split('-').reverse().slice(0, 2).join('/') : '—');
+const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const fechaDia = (s) => (s ? `${DIAS[MM.aFecha(s).getDay()]} ${fecha(s)}` : '—');
+const diaLocal = (iso) => (iso ? MM.aTexto(new Date(iso)) : null);
+const hora = (iso) => (iso ? new Date(iso).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '—');
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+const normalizar = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+const numero = (v) => MM.leerNumero(v);
+const ntNum = (nt) => { const n = parseInt(nt, 10); return isNaN(n) ? Infinity : n; };
+const iniciales = (nombre) => String(nombre || '?').trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join('').toUpperCase();
+
+const I = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ICONOS = {
+  cartera: I('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.7-3.2 3.3-5 6.5-5s5.8 1.8 6.5 5M16 4.5a3.5 3.5 0 0 1 0 7M18 15c2 .6 3.2 2.3 3.5 5"/>'),
+  alerta: I('<path d="M12 8v5m0 3.5v.01M10.3 3.9 2.6 17.5A2 2 0 0 0 4.3 20.5h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/>'),
+  semana: I('<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'),
+  mas: I('<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/>'),
+  menu: I('<path d="M4 7h16M4 12h16M4 17h16"/>'),
+  lupa: I('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'),
+  volver: I('<path d="M15 6l-6 6 6 6"/>'),
+  cerrar: I('<path d="M6 6l12 12M18 6 6 18"/>'),
+  pesos: I('<path d="M12 3v18M16.5 7.5C15.7 6 14 5.5 12 5.5c-2.5 0-4 1.3-4 3 0 4 8.5 2.5 8.5 6.5 0 1.8-1.7 3.3-4.5 3.3-2.2 0-3.8-.8-4.5-2.3"/>'),
+  whatsapp: I('<path d="M4 20l1.3-3.9A8 8 0 1 1 8 19l-4 1Z"/><path d="M9 9.5c.3 1.8 2.2 3.8 4 4.3l1.2-1.1 1.8.8c-.2 1-1 1.7-2 1.7-3 0-6.2-3.2-6.2-6.2 0-1 .7-1.8 1.7-2l.8 1.8L9 9.5Z"/>'),
+  tel: I('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>'),
+  mapa: I('<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.5"/>'),
+  agregar: I('<path d="M12 5v14M5 12h14"/>'),
+  sync: I('<path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v3.5h3.5M4 13a8 8 0 0 0 14.6 4.5M20 20v-3.5h-3.5"/>'),
+  salir: I('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/>'),
+  chev: I('<path d="m9 6 6 6-6 6"/>'),
+  bolsa: I('<path d="M5 8h14l-1 12H6L5 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>'),
+};
+
+/* =========================================================
+   Datos y sesión
+   ========================================================= */
+let datos = { clientes: [], ventas: [], usuarios: [], avisos: [], config: {} };
+let sesion = null;
+let estadoNube = { enLinea: false, pendientes: 0, rechazados: 0 };
+function normalizarDatos(d) {
+  d = d && typeof d === 'object' ? d : {};
+  d.clientes = Array.isArray(d.clientes) ? d.clientes : [];
+  d.ventas = Array.isArray(d.ventas) ? d.ventas : [];
+  d.usuarios = Array.isArray(d.usuarios) ? d.usuarios : [];
+  d.avisos = Array.isArray(d.avisos) ? d.avisos : [];
+  d.config = d.config && typeof d.config === 'object' ? d.config : {};
+  d.ventas.forEach((v) => { v.pagos = Array.isArray(v.pagos) ? v.pagos : []; });
+  return d;
+}
+const esAdmin = () => sesion?.rol === 'admin';
+const esVisitante = () => sesion?.rol === 'visitante';
+const veTodo = () => esAdmin() || esVisitante();
+const puedeCargar = () => !!sesion && !esVisitante();
+
+const buscarCliente = (id) => datos.clientes.find((c) => c.id === id);
+const buscarVenta = (id) => datos.ventas.find((v) => v.id === id);
+const buscarUsuario = (id) => datos.usuarios.find((u) => u.id === id);
+const nombreUsuario = (id) => (id ? buscarUsuario(id)?.nombre || 'Usuario eliminado' : 'Sin registrar');
+const ventasDe = (clienteId) => datos.ventas.filter((v) => v.clienteId === clienteId).sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
+const clientesVisibles = () => (veTodo() ? datos.clientes : datos.clientes.filter((c) => c.vendedorId === sesion.id));
+const puedeVerCliente = (c) => !!c && (veTodo() || c.vendedorId === sesion?.id);
+const vendedores = () => datos.usuarios.filter((u) => u.rol === 'vendedor' && u.activo !== false)
+  .sort((a, b) => normalizar(a.nombre).localeCompare(normalizar(b.nombre)));
+
+async function guardar() {
+  try { await Nube.guardar(); }
+  catch (e) { toast('No se pudo guardar en el celular: ' + e.message, 'error'); }
+}
+
+// Contraseña local para ingresar sin señal (igual que en la PC)
+async function hashClave(clave, sal) {
+  const enc = new TextEncoder();
+  const k = await crypto.subtle.importKey('raw', enc.encode(clave), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: enc.encode(sal), iterations: 120000, hash: 'SHA-256' }, k, 256);
+  return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+function nuevaSal() {
+  const a = new Uint8Array(16);
+  crypto.getRandomValues(a);
+  return [...a].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/* ---------- Sesión guardada: se puede volver a abrir la app sin contraseña durante 30 minutos ---------- */
+const SESION_MIN = 30;
+const CLAVE_SESION = 'mm-movil-sesion';
+let sesionGuardadaEn = 0;
+async function recordarSesion(forzar = false) {
+  if (!sesion) return;
+  if (!forzar && Date.now() - sesionGuardadaEn < 60000) return;
+  sesionGuardadaEn = Date.now();
+  try {
+    const tokens = await Nube.tokens();
+    if (tokens && sesion) localStorage.setItem(CLAVE_SESION, JSON.stringify({ perfil: { ...sesion }, tokens, guardada: Date.now() }));
+  } catch (_) { /* no importa */ }
+}
+function leerSesionGuardada() {
+  try {
+    const s = JSON.parse(localStorage.getItem(CLAVE_SESION) || 'null');
+    if (!s?.perfil?.id || !s.tokens) return null;
+    const pasaron = Date.now() - (s.guardada || 0);
+    if (pasaron < 0 || pasaron > SESION_MIN * 60000) { localStorage.removeItem(CLAVE_SESION); return null; }
+    return s;
+  } catch (_) { return null; }
+}
+const olvidarSesion = () => localStorage.removeItem(CLAVE_SESION);
+
+/* =========================================================
+   Cálculos (iguales a los de la PC)
+   ========================================================= */
+const ESTADOS = { aldia: 'Al día', proxima: 'Vence pronto', vencida: 'Vencida', moroso: 'Moroso', cancelada: 'Cancelada', sinventas: 'Sin ventas' };
+const ORDEN_ESTADO = { moroso: 0, vencida: 1, proxima: 2, aldia: 3, cancelada: 4, sinventas: 5 };
+const badge = (estado) => `<span class="badge b-${estado}">${ESTADOS[estado]}</span>`;
+const planChip = (p) => `<span class="plan plan-${esc(p)}">${esc(p)}</span>`;
+
+function resumenCliente(c) {
+  const vs = ventasDe(c.id).map((v) => ({ v, e: MM.estadoVenta(v) }));
+  const activas = vs.filter((x) => x.e.estado !== 'cancelada');
+  const saldo = vs.reduce((s, x) => s + x.e.saldo, 0);
+  const deuda = vs.reduce((s, x) => s + x.e.deuda, 0);
+  let estado = 'sinventas';
+  if (deuda > 0) estado = 'moroso';
+  else if (activas.some((x) => x.e.estado === 'vencida')) estado = 'vencida';
+  else if (activas.some((x) => x.e.estado === 'proxima')) estado = 'proxima';
+  else if (activas.length) estado = 'aldia';
+  else if (vs.length) estado = 'cancelada';
+  const proximos = activas.map((x) => x.e.proximoVenc).filter(Boolean).sort();
+  const diasAtraso = Math.max(0, ...vs.map((x) => x.e.diasAtraso));
+  const cuota = activas.reduce((s, x) => s + (Number(x.v.monto) || 0), 0);
+  return { vs, activas, saldo, deuda, estado, proximoVenc: proximos[0] || null, diasAtraso, cuota };
+}
+
+function listaCobros({ por, desde, hasta }) {
+  const out = [];
+  for (const v of datos.ventas) {
+    for (const p of v.pagos || []) {
+      if (por !== undefined && (p.cobradoPor || null) !== por) continue;
+      if (desde && p.fecha < desde) continue;
+      if (hasta && p.fecha > hasta) continue;
+      out.push({ p, v, c: buscarCliente(v.clienteId) });
+    }
+  }
+  return out.sort((a, b) => b.p.fecha.localeCompare(a.p.fecha) || (b.p.creado || '').localeCompare(a.p.creado || ''));
+}
+const sumar = (lista) => lista.reduce((s, x) => s + (Number(x.p.monto) || 0), 0);
+
+/* ---------- WhatsApp ---------- */
+const WA_BASE = { empresa: 'Multimundos', diasAviso: 2, ofrecerAlCargar: true, plantillas: {} };
+function configWA() {
+  const c = (datos.config && datos.config.whatsapp) || {};
+  return { ...WA_BASE, ...c, plantillas: { ...WA.PLANTILLAS, ...(c.plantillas || {}) } };
+}
+const avisosDe = (clienteId) => datos.avisos.filter((a) => a.clienteId === clienteId).sort((a, b) => (b.creado || '').localeCompare(a.creado || ''));
+const avisoPrevio = ({ clienteId, ventaId, tipo, vence }) =>
+  avisosDe(clienteId).find((a) => a.tipo === tipo && (!ventaId || a.ventaId === ventaId) && (tipo !== 'recordatorio' || a.vence === vence));
+
+/* =========================================================
+   Estado de la pantalla
+   ========================================================= */
+const ui = { vista: 'cartera', busqueda: '', filtro: 'todos', ficha: null, semanaOffset: 0, tabMorosos: 'morosos', mostrar: 60 };
+const VISTAS = [
+  ['cartera', 'Cartera', ICONOS.cartera],
+  ['morosos', 'Avisos', ICONOS.alerta],
+  ['semana', 'Mi semana', ICONOS.semana],
+  ['mas', 'Más', ICONOS.menu],
+];
+
+/* =========================================================
+   Pantalla de ingreso
+   ========================================================= */
+function pantallaAcceso(mensaje = '') {
+  sesion = null;
+  cerrarHoja(true);
+  $('#app').innerHTML = `
+    <div class="acceso">
+      <img class="acceso-logo" src="img/logo.png" alt="Multimundos">
+      <form id="f-acceso" class="tarjeta form" autocomplete="off" novalidate>
+        <h1>Ingresar</h1>
+        <label class="campo"><span>Usuario</span><input name="usuario" maxlength="30" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="username"></label>
+        <label class="campo"><span>Contraseña</span><input name="clave" type="password" maxlength="72" autocomplete="current-password"></label>
+        <div class="error-form" ${mensaje ? '' : 'hidden'}>${esc(mensaje)}</div>
+        <button class="btn btn-primario btn-grande" type="submit">Ingresar</button>
+        <button class="btn btn-texto" type="button" id="olvide">¿Olvidaste tu contraseña?</button>
+      </form>
+      <p class="acceso-pie">Multimundos móvil · versión ${esc(VERSION_MOVIL)}</p>
+    </div>`;
+  const form = $('#f-acceso');
+  $('#olvide').addEventListener('click', () => pantallaRecuperar(form.elements.usuario.value.trim().toLowerCase()));
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const f = form.elements;
+    const usuario = f.usuario.value.trim().toLowerCase();
+    const clave = f.clave.value;
+    if (!usuario || !clave) return mostrarError(form, 'Ingresá usuario y contraseña.', usuario ? 'clave' : 'usuario');
+    const b = $('button[type=submit]', form);
+    b.disabled = true; b.textContent = 'Ingresando…';
+    const r = await Nube.ingresar(usuario, clave, { hash: hashClave, nuevaSal });
+    b.disabled = false; b.textContent = 'Ingresar';
+    if (r.error) { f.clave.value = ''; return mostrarError(form, r.error, 'clave'); }
+    await iniciarSesion(r.perfil, clave, r.offline);
+  });
+}
+
+// Recuperar la contraseña con un código por email (igual que en la PC)
+function pantallaRecuperar(usuarioInicial = '') {
+  let usuario = usuarioInicial;
+  const tarjeta = $('#f-acceso');
+  const paso1 = (msg = '') => {
+    tarjeta.outerHTML = `
+      <form id="f-acceso" class="tarjeta form" autocomplete="off" novalidate>
+        <h1>Recuperar la contraseña</h1>
+        <p class="sub">Te llega un código de 6 números al email que registraste en "Mi perfil" (en la PC).</p>
+        <label class="campo"><span>Tu usuario</span><input name="usuario" maxlength="30" autocapitalize="off" spellcheck="false" value="${esc(usuario)}"></label>
+        <div class="error-form" ${msg ? '' : 'hidden'}>${esc(msg)}</div>
+        <button class="btn btn-primario btn-grande" type="submit">Mandarme un código</button>
+        <button class="btn btn-texto" type="button" data-volver>Volver</button>
+      </form>`;
+    const f = $('#f-acceso');
+    $('[data-volver]', f).addEventListener('click', () => pantallaAcceso());
+    f.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      usuario = f.elements.usuario.value.trim().toLowerCase();
+      if (!/^[a-z0-9._-]{3,30}$/.test(usuario)) return mostrarError(f, 'Escribí tu usuario (el que usás para ingresar).', 'usuario');
+      const b = $('button[type=submit]', f); b.disabled = true; b.textContent = 'Enviando…';
+      const r = await Nube.recuperarPedir(usuario);
+      b.disabled = false; b.textContent = 'Mandarme un código';
+      if (r.error) return mostrarError(f, r.error);
+      paso2(r.mensaje);
+    });
+  };
+  const paso2 = (info) => {
+    $('#f-acceso').outerHTML = `
+      <form id="f-acceso" class="tarjeta form" autocomplete="off" novalidate>
+        <h1>Contraseña nueva para @${esc(usuario)}</h1>
+        <div class="aviso aviso-ok">${esc(info || '')}</div>
+        <label class="campo"><span>Código del email</span><input name="codigo" inputmode="numeric" maxlength="6" placeholder="6 números"></label>
+        <label class="campo"><span>Contraseña nueva</span><input name="clave" type="password" maxlength="72" autocomplete="new-password"></label>
+        <label class="campo"><span>Repetir contraseña nueva</span><input name="clave2" type="password" maxlength="72" autocomplete="new-password"></label>
+        <p class="sub">8 o más caracteres, con mayúscula, minúscula, número y símbolo.</p>
+        <div class="error-form" hidden></div>
+        <button class="btn btn-primario btn-grande" type="submit">Cambiar la contraseña</button>
+        <button class="btn btn-texto" type="button" data-otro>No me llegó: pedir otro</button>
+      </form>`;
+    const f = $('#f-acceso');
+    $('[data-otro]', f).addEventListener('click', () => paso1());
+    f.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const codigo = f.elements.codigo.value.replace(/\D/g, '');
+      const clave = f.elements.clave.value;
+      if (codigo.length !== 6) return mostrarError(f, 'El código tiene 6 números.', 'codigo');
+      const err = errorClave(clave);
+      if (err) return mostrarError(f, err, 'clave');
+      if (clave !== f.elements.clave2.value) return mostrarError(f, 'Las contraseñas no coinciden.', 'clave2');
+      const b = $('button[type=submit]', f); b.disabled = true; b.textContent = 'Cambiando…';
+      const r = await Nube.recuperarConfirmar(usuario, codigo, clave);
+      b.disabled = false; b.textContent = 'Cambiar la contraseña';
+      if (r.error) return mostrarError(f, r.error, /código/i.test(r.error) ? 'codigo' : 'clave');
+      pantallaAcceso();
+      $('#f-acceso').elements.usuario.value = usuario;
+      toast('Listo: ya podés ingresar con tu contraseña nueva');
+    });
+  };
+  paso1();
+}
+function errorClave(c) {
+  if (c.length < 8) return 'La contraseña debe tener al menos 8 caracteres.';
+  if (c.length > 72) return 'La contraseña es demasiado larga.';
+  if (!/[A-ZÁÉÍÓÚÑ]/.test(c)) return 'Falta una letra mayúscula.';
+  if (!/[a-záéíóúñ]/.test(c)) return 'Falta una letra minúscula.';
+  if (!/[0-9]/.test(c)) return 'Falta un número.';
+  if (!/[^A-Za-z0-9ÁÉÍÓÚÑáéíóúñ]/.test(c)) return 'Falta un símbolo (por ejemplo . - _ ! #).';
+  return '';
+}
+
+async function iniciarSesion(perfil, clave, offline, guardada = null) {
+  sesion = perfil;
+  const ganchos = {
+    alCambiar: () => {
+      if (!sesion || hojaAbierta()) return;
+      if (document.activeElement?.id === 'buscar') pintarListaClientes(); else pintar();
+    },
+    alEstado: (e) => { estadoNube = e; pintarEstado(); },
+    alPerfil: (p) => { sesion = p; pintar(); recordarSesion(true); },
+    alSesionInvalida: (msg) => cerrarSesion(msg),
+    alTokens: () => recordarSesion(true),
+    alChat: () => {},
+  };
+  const r = guardada ? await Nube.reanudar(guardada, ganchos) : await Nube.abrir(perfil, clave, ganchos);
+  datos = normalizarDatos(r.datos);
+  Object.assign(ui, { vista: 'cartera', busqueda: '', filtro: 'todos', ficha: null, semanaOffset: 0, mostrar: 60 });
+  armarEsqueleto();
+  pintar();
+  toast(guardada ? `Hola de nuevo, ${perfil.nombre.split(' ')[0]}` : `Hola ${perfil.nombre.split(' ')[0]}${offline ? ' · sin señal: lo que cargues se sube después' : ''}`);
+  if (r.aviso) toast(r.aviso, 'error');
+  recordarSesion(true);
+}
+
+async function cerrarSesion(mensaje) {
+  olvidarSesion();
+  try { await Nube.salir(); } catch (_) { /* nada */ }
+  datos = normalizarDatos(null);
+  pantallaAcceso(mensaje || '');
+}
+
+/* =========================================================
+   Esqueleto: cabecera, contenido y barra de abajo
+   ========================================================= */
+function armarEsqueleto() {
+  $('#app').innerHTML = `
+    <header class="cabecera">
+      <div class="cab-izq" id="cab-izq"></div>
+      <div class="cab-titulo" id="cab-titulo"></div>
+      <button class="estado" id="estado" data-accion="sincronizar" aria-label="Estado de la conexión"></button>
+    </header>
+    <main id="contenido" class="contenido"></main>
+    <nav class="barra" id="barra">
+      ${VISTAS.map(([k, t, ic]) => `<button class="barra-btn" data-accion="vista" data-vista="${k}">${ic}<span>${t}</span><i class="barra-num" id="num-${k}" hidden></i></button>`).join('')}
+    </nav>`;
+  pintarEstado();
+}
+
+function pintarEstado() {
+  const el = $('#estado');
+  if (!el) return;
+  const e = estadoNube;
+  let clase = 'ok', txt = 'En línea';
+  if (e.rechazados) { clase = 'error'; txt = `${e.rechazados} sin aceptar`; }
+  else if (e.trabajando) { clase = 'trabajando'; txt = 'Sincronizando'; }
+  else if (!e.enLinea) { clase = 'sin'; txt = e.pendientes ? `Sin señal · ${e.pendientes}` : 'Sin señal'; }
+  else if (e.pendientes) { clase = 'trabajando'; txt = `Subiendo ${e.pendientes}`; }
+  el.className = 'estado estado-' + clase;
+  el.innerHTML = `<i></i>${esc(txt)}`;
+}
+
+function pintar() {
+  if (!sesion || !$('#contenido')) return;
+  // Barra de abajo
+  $$('.barra-btn').forEach((b) => b.classList.toggle('activo', b.dataset.vista === ui.vista && !ui.ficha));
+  const nMorosos = clientesVisibles().filter((c) => resumenCliente(c).estado === 'moroso').length;
+  const num = $('#num-morosos');
+  if (num) { num.hidden = !nMorosos; num.textContent = nMorosos > 99 ? '99+' : nMorosos; }
+
+  const c = $('#contenido');
+  if (ui.ficha) return pintarFicha(c);
+  $('#cab-izq').innerHTML = `<img class="cab-logo" src="img/globo.png" alt="">`;
+  if (ui.vista === 'cartera') pintarCartera(c);
+  else if (ui.vista === 'morosos') pintarMorosos(c);
+  else if (ui.vista === 'semana') pintarSemana(c);
+  else pintarMas(c);
+}
+
+/* =========================================================
+   Cartera
+   ========================================================= */
+const FILTROS = [['todos', 'Todos'], ['moroso', 'Morosos'], ['pronto', 'Vencen pronto'], ['aldia', 'Al día']];
+function pintarCartera(cont) {
+  $('#cab-titulo').textContent = veTodo() ? 'Todos los clientes' : 'Mi cartera';
+  cont.innerHTML = `
+    <div class="buscador">
+      ${ICONOS.lupa}
+      <input id="buscar" type="search" placeholder="Buscar por nombre, NT, dirección…" value="${esc(ui.busqueda)}" autocomplete="off" enterkeyhint="search">
+    </div>
+    <div class="chips">${FILTROS.map(([k, t]) => `<button class="chip ${ui.filtro === k ? 'activo' : ''}" data-accion="filtro" data-filtro="${k}">${t}</button>`).join('')}</div>
+    <div id="lista-clientes"></div>
+    ${puedeCargar() ? `<button class="fab" data-accion="nuevo-cliente" aria-label="Agregar cliente">${ICONOS.agregar}<span>Cliente</span></button>` : ''}`;
+  const input = $('#buscar');
+  input.addEventListener('input', () => { ui.busqueda = input.value; ui.mostrar = 60; pintarListaClientes(); });
+  pintarListaClientes();
+}
+
+function pintarListaClientes() {
+  const q = normalizar(ui.busqueda);
+  let filas = clientesVisibles().map((c) => ({ c, r: resumenCliente(c) }));
+  if (q) {
+    filas = filas.filter(({ c }) => normalizar(c.nombre).includes(q) || String(c.nt) === q || normalizar(c.direccion).includes(q)
+      || String(c.telefono || '').replace(/\D/g, '').includes(q.replace(/\D/g, '') || '#'));
+  }
+  if (ui.filtro === 'moroso') filas = filas.filter((x) => x.r.estado === 'moroso');
+  else if (ui.filtro === 'pronto') filas = filas.filter((x) => x.r.estado === 'proxima' || x.r.estado === 'vencida');
+  else if (ui.filtro === 'aldia') filas = filas.filter((x) => x.r.estado === 'aldia');
+  filas.sort((a, b) => (ORDEN_ESTADO[a.r.estado] - ORDEN_ESTADO[b.r.estado]) || (ntNum(a.c.nt) - ntNum(b.c.nt)));
+  const total = filas.length;
+  const lista = $('#lista-clientes');
+  if (!total) {
+    lista.innerHTML = `<div class="vacio">${q || ui.filtro !== 'todos' ? 'No hay clientes que coincidan.' : 'Todavía no hay clientes en tu cartera.'}</div>`;
+    return;
+  }
+  lista.innerHTML = `
+    <div class="conteo">${total} cliente${total === 1 ? '' : 's'}</div>
+    ${filas.slice(0, ui.mostrar).map(({ c, r }) => tarjetaCliente(c, r)).join('')}
+    ${total > ui.mostrar ? `<button class="btn btn-sec btn-ancho" data-accion="mostrar-mas">Mostrar más (${total - ui.mostrar})</button>` : ''}`;
+}
+
+function tarjetaCliente(c, r) {
+  let detalle;
+  if (r.estado === 'moroso') detalle = `<b class="rojo">Debe ${pesos(r.deuda)}</b> · ${r.diasAtraso} días`;
+  else if (r.proximoVenc) detalle = `Vence ${fechaCorta(r.proximoVenc)} · ${pesos(r.cuota)}`;
+  else if (r.estado === 'cancelada') detalle = 'Todo pagado';
+  else detalle = 'Sin ventas';
+  return `
+    <button class="cliente" data-accion="ficha" data-id="${esc(c.id)}">
+      <span class="nt">${esc(c.nt)}</span>
+      <span class="cliente-txt">
+        <b>${esc(c.nombre)}</b>
+        <small>${c.direccion ? esc(c.direccion) : '<i>Sin dirección</i>'}${veTodo() ? ` · ${esc(nombreUsuario(c.vendedorId).split(' ')[0])}` : ''}</small>
+        <small>${detalle}</small>
+      </span>
+      ${badge(r.estado)}
+    </button>`;
+}
+
+/* =========================================================
+   Ficha del cliente
+   ========================================================= */
+function abrirFicha(id) {
+  ui.ficha = id;
+  historialEmpujar('ficha');
+  pintar();
+  $('#contenido').scrollTop = 0;
+  window.scrollTo(0, 0);
+}
+function pintarFicha(cont) {
+  const c = buscarCliente(ui.ficha);
+  if (!puedeVerCliente(c)) { ui.ficha = null; return pintar(); }
+  const r = resumenCliente(c);
+  const numeroWA = WA.telefonoWhatsApp(c.telefono);
+  $('#cab-izq').innerHTML = `<button class="icono-btn" data-accion="atras" aria-label="Volver">${ICONOS.volver}</button>`;
+  $('#cab-titulo').textContent = `NT ${c.nt}`;
+  const mapa = c.direccion ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.direccion + ', Tandil')}` : null;
+  cont.innerHTML = `
+    <section class="ficha-cab">
+      <div class="ficha-avatar">${esc(iniciales(c.nombre))}</div>
+      <div class="ficha-datos">
+        <h2>${esc(c.nombre)}</h2>
+        <div>${badge(r.estado)}${veTodo() ? ` <span class="sub">Cartera de ${esc(nombreUsuario(c.vendedorId))}</span>` : ''}</div>
+      </div>
+    </section>
+    <div class="acciones-rapidas">
+      ${c.telefono ? `<a class="accion" href="tel:${esc(String(c.telefono).replace(/[^\d+]/g, ''))}">${ICONOS.tel}<span>Llamar</span></a>` : `<span class="accion apagada">${ICONOS.tel}<span>Sin teléfono</span></span>`}
+      ${numeroWA && puedeCargar() ? `<button class="accion wa" data-accion="whatsapp" data-cliente="${esc(c.id)}">${ICONOS.whatsapp}<span>WhatsApp</span></button>` : `<span class="accion apagada">${ICONOS.whatsapp}<span>WhatsApp</span></span>`}
+      ${mapa ? `<a class="accion" href="${esc(mapa)}" target="_blank" rel="noopener">${ICONOS.mapa}<span>Mapa</span></a>` : `<span class="accion apagada">${ICONOS.mapa}<span>Mapa</span></span>`}
+    </div>
+    <div class="ficha-info">
+      <div><span>Dirección</span><b>${esc(c.direccion || '—')}</b></div>
+      <div><span>Teléfono</span><b>${esc(c.telefono || '—')}</b></div>
+      <div><span>Saldo total</span><b>${pesos(r.saldo)}</b></div>
+      <div><span>Deuda</span><b class="${r.deuda > 0 ? 'rojo' : ''}">${pesos(r.deuda)}</b></div>
+    </div>
+    <div class="seccion-titulo"><h3>Ventas</h3>
+      ${puedeCargar() ? `<button class="btn btn-sec btn-chico" data-accion="nueva-venta" data-cliente="${esc(c.id)}">${ICONOS.agregar} Venta</button>` : ''}</div>
+    ${r.vs.length ? r.vs.map(({ v, e }) => tarjetaVenta(v, e)).join('') : '<div class="vacio">Este cliente todavía no tiene ventas.</div>'}`;
+}
+
+function tarjetaVenta(v, e) {
+  const pct = v.cuotas > 0 ? Math.min(100, (e.cuotasPagadas / v.cuotas) * 100) : 0;
+  const pagos = [...(v.pagos || [])].sort((a, b) => b.fecha.localeCompare(a.fecha) || (b.creado || '').localeCompare(a.creado || ''));
+  let aviso = '';
+  if (e.estado === 'moroso') aviso = `<div class="aviso aviso-malo">Debe ${e.cuotasAtrasadas} cuota(s): <b>${pesos(e.deuda)}</b> · ${e.diasAtraso} días de atraso</div>`;
+  else if (e.estado === 'vencida') aviso = `<div class="aviso aviso-naranja">La cuota ${e.proximaCuota} venció el ${fechaDia(e.proximoVenc)}. Si no paga antes del lunes, pasa a morosos.</div>`;
+  else if (e.proximoVenc) aviso = `<div class="aviso aviso-ok">Próxima cuota (n° ${e.proximaCuota}) vence el ${fechaDia(e.proximoVenc)}</div>`;
+  return `
+    <article class="venta ${e.estado === 'cancelada' ? 'cancelada' : ''}">
+      <div class="venta-cab">
+        <div><b>${esc(v.articulo)}</b><small>${planChip(v.plan)} ${MM.PLANES[v.plan]?.nombre || ''} · desde ${fecha(v.fecha)}</small></div>
+        ${badge(e.estado)}
+      </div>
+      <div class="venta-numeros">
+        <div><span>Cuota</span><b>${pesos(v.monto)}</b></div>
+        <div><span>Pagas</span><b>${e.cuotasPagadas}/${v.cuotas}</b></div>
+        <div><span>Saldo</span><b>${pesos(e.saldo)}</b></div>
+      </div>
+      <div class="progreso"><i style="width:${pct}%"></i></div>
+      ${aviso}
+      ${e.estado !== 'cancelada' && puedeCargar() ? `
+        <div class="venta-botones">
+          <button class="btn btn-cobrar" data-accion="cobrar" data-venta="${esc(v.id)}">${ICONOS.pesos} Cobrar</button>
+          ${WA.telefonoWhatsApp(buscarCliente(v.clienteId)?.telefono) ? `<button class="btn btn-wa-sec" data-accion="whatsapp" data-venta="${esc(v.id)}" aria-label="Mandar WhatsApp">${ICONOS.whatsapp}</button>` : ''}
+        </div>` : ''}
+      ${pagos.length ? `
+        <details class="pagos">
+          <summary>Cobros (${pagos.length}) · último ${fecha(pagos[0].fecha)}</summary>
+          ${pagos.slice(0, 30).map((p) => `<div class="pago"><span>${fecha(p.fecha)}${p.creado ? ` · ${hora(p.creado)}` : ''}</span><span class="sub">${esc(nombreUsuario(p.cobradoPor).split(' ')[0])}</span><b>${pesos(p.monto)}</b></div>`).join('')}
+        </details>` : ''}
+    </article>`;
+}
+
+/* =========================================================
+   Avisos: morosos y vencimientos próximos
+   ========================================================= */
+function pintarMorosos(cont) {
+  $('#cab-titulo').textContent = 'Avisos';
+  const hoy = MM.hoy();
+  const limite = MM.sumarDias(hoy, Math.max(Number(configWA().diasAviso) || 0, 3));
+  const morosos = [];
+  const pronto = [];
+  for (const c of clientesVisibles()) {
+    for (const v of ventasDe(c.id)) {
+      const e = MM.estadoVenta(v);
+      if (e.estado === 'moroso') morosos.push({ c, v, e });
+      else if (e.estado === 'vencida' || (e.proximoVenc && e.proximoVenc >= hoy && e.proximoVenc <= limite && e.estado !== 'cancelada')) pronto.push({ c, v, e });
+    }
+  }
+  morosos.sort((a, b) => b.e.diasAtraso - a.e.diasAtraso || b.e.deuda - a.e.deuda);
+  pronto.sort((a, b) => (a.e.proximoVenc || '').localeCompare(b.e.proximoVenc || ''));
+  const totalDeuda = morosos.reduce((s, x) => s + x.e.deuda, 0);
+  const lista = ui.tabMorosos === 'morosos' ? morosos : pronto;
+  cont.innerHTML = `
+    <div class="segmento">
+      <button class="${ui.tabMorosos === 'morosos' ? 'activo' : ''}" data-accion="tab-morosos" data-tab="morosos">Morosos (${morosos.length})</button>
+      <button class="${ui.tabMorosos === 'pronto' ? 'activo' : ''}" data-accion="tab-morosos" data-tab="pronto">Vencen pronto (${pronto.length})</button>
+    </div>
+    ${ui.tabMorosos === 'morosos'
+      ? `<div class="resumen-chico">Cierre del lunes ${fecha(MM.ultimoCierre())} · deuda total <b>${pesos(totalDeuda)}</b></div>`
+      : `<div class="resumen-chico">Cuotas vencidas esta semana y las que vencen hasta el ${fecha(limite)}.</div>`}
+    ${lista.length ? lista.map(({ c, v, e }) => {
+      const tipo = e.estado === 'moroso' || e.estado === 'vencida' ? 'atraso' : 'recordatorio';
+      const hace7 = new Date(Date.now() - 7 * 864e5).toISOString();
+      const previo = tipo === 'recordatorio'
+        ? avisoPrevio({ clienteId: c.id, ventaId: v.id, tipo, vence: e.proximoVenc })
+        : avisosDe(c.id).find((a) => a.tipo === 'atraso' && a.ventaId === v.id && (a.creado || '') >= hace7);
+      return `
+        <article class="moroso">
+          <button class="moroso-cab" data-accion="ficha" data-id="${esc(c.id)}">
+            <span class="nt">${esc(c.nt)}</span>
+            <span class="cliente-txt"><b>${esc(c.nombre)}</b><small>${esc(v.articulo)} · ${planChip(v.plan)}</small></span>
+            ${ICONOS.chev}
+          </button>
+          <div class="moroso-datos">
+            ${e.estado === 'moroso'
+              ? `<span class="rojo"><b>${pesos(e.deuda)}</b> · ${e.cuotasAtrasadas} cuota(s) · ${e.diasAtraso} días</span>`
+              : `<span>${e.estado === 'vencida' ? '<b class="naranja">Venció</b>' : 'Vence'} el ${fechaDia(e.proximoVenc)} · <b>${pesos(v.monto)}</b></span>`}
+            ${previo ? `<small class="sub">WhatsApp enviado el ${fechaCorta(diaLocal(previo.creado))}</small>` : ''}
+          </div>
+          ${puedeCargar() ? `<div class="venta-botones">
+            <button class="btn btn-cobrar" data-accion="cobrar" data-venta="${esc(v.id)}">${ICONOS.pesos} Cobrar</button>
+            ${WA.telefonoWhatsApp(c.telefono) ? `<button class="btn btn-wa-sec ${previo ? 'hecho' : ''}" data-accion="whatsapp" data-venta="${esc(v.id)}" data-tipo="${tipo}">${ICONOS.whatsapp} ${tipo === 'atraso' ? 'Reclamar' : 'Recordar'}</button>` : '<span class="sub">Sin celular válido</span>'}
+          </div>` : ''}
+        </article>`;
+    }).join('') : `<div class="vacio">${ui.tabMorosos === 'morosos' ? '¡No hay morosos! 🎉' : 'No hay cuotas por vencer en estos días.'}</div>`}`;
+}
+
+/* =========================================================
+   Mi semana
+   ========================================================= */
+function pintarSemana(cont) {
+  $('#cab-titulo').textContent = 'Mi semana';
+  const base = MM.sumarDias(MM.hoy(), 7 * ui.semanaOffset);
+  const sem = MM.semana(base);
+  const cobros = listaCobros({ por: sesion.id, desde: sem.inicio, hasta: sem.fin });
+  const total = sumar(cobros);
+  const porDia = new Map();
+  for (const x of cobros) { if (!porDia.has(x.p.fecha)) porDia.set(x.p.fecha, []); porDia.get(x.p.fecha).push(x); }
+  cont.innerHTML = `
+    <div class="semana-nav">
+      <button class="icono-btn" data-accion="semana" data-paso="-1" aria-label="Semana anterior">${ICONOS.volver}</button>
+      <div><b>Martes ${fechaCorta(sem.inicio)} al lunes ${fechaCorta(sem.fin)}</b><small>${ui.semanaOffset === 0 ? 'Semana actual (cierra el lunes)' : ui.semanaOffset === -1 ? 'Semana pasada' : `Hace ${-ui.semanaOffset} semanas`}</small></div>
+      <button class="icono-btn girado" data-accion="semana" data-paso="1" aria-label="Semana siguiente" ${ui.semanaOffset >= 0 ? 'disabled' : ''}>${ICONOS.volver}</button>
+    </div>
+    <div class="total-semana"><span>Cobrado por mí</span><b>${pesos(total)}</b><small>${cobros.length} cobro${cobros.length === 1 ? '' : 's'}</small></div>
+    ${cobros.length ? [...porDia.entries()].map(([dia, lista]) => `
+      <div class="dia-cab"><span>${fechaDia(dia)}</span><b>${pesos(sumar(lista))}</b></div>
+      ${lista.map(({ p, v, c }) => `
+        <button class="cobro" data-accion="ficha" data-id="${esc(c?.id || '')}">
+          <span class="nt">${esc(c?.nt ?? '?')}</span>
+          <span class="cliente-txt"><b>${esc(c?.nombre || 'Cliente borrado')}</b><small>${esc(v.articulo)} · ${hora(p.creado)}</small></span>
+          <b>${pesos(p.monto)}</b>
+        </button>`).join('')}`).join('') : '<div class="vacio">No hay cobros tuyos en esta semana.</div>'}`;
+}
+
+/* =========================================================
+   Más: usuario, sincronización, instalar, salir
+   ========================================================= */
+let avisoInstalar = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); avisoInstalar = e; if (ui.vista === 'mas') pintar(); });
+const instalada = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+function pintarMas(cont) {
+  $('#cab-titulo').textContent = 'Más';
+  const e = estadoNube;
+  const rech = Nube.rechazados();
+  cont.innerHTML = `
+    <section class="tarjeta perfil">
+      <div class="ficha-avatar">${esc(iniciales(sesion.nombre))}</div>
+      <div><b>${esc(sesion.nombre)}</b><small>@${esc(sesion.usuario)} · ${esc({ admin: 'Admin', vendedor: 'Vendedor', visitante: 'Visitante (solo lectura)' }[sesion.rol] || sesion.rol)}</small></div>
+    </section>
+    <section class="tarjeta">
+      <h3>Conexión</h3>
+      <p>${e.enLinea ? 'Conectado a la nube.' : 'Sin señal: todo lo que cargues queda guardado en el celular y se sube solo cuando vuelva la conexión.'}
+        ${e.pendientes ? `<br><b>${e.pendientes} cambio(s) esperando para subir.</b>` : ''}</p>
+      <button class="btn btn-sec btn-ancho" data-accion="sincronizar">${ICONOS.sync} Sincronizar ahora</button>
+      ${rech.length ? `
+        <div class="aviso aviso-malo" style="margin-top:12px">La nube no aceptó ${rech.length} cambio(s). Suele pasar cuando un vendedor carga algo que no corresponde a su cartera o fuera de fecha.
+          ${rech.slice(0, 5).map((x) => `<br>· ${describirRechazo(x)}`).join('')}</div>
+        <button class="btn btn-peligro btn-ancho" data-accion="descartar-rechazados">Descartar esos cambios</button>` : ''}
+    </section>
+    ${!instalada() ? `
+      <section class="tarjeta">
+        <h3>Instalar en el celular</h3>
+        ${avisoInstalar
+          ? `<p>Queda con su ícono, como cualquier aplicación.</p><button class="btn btn-primario btn-ancho" data-accion="instalar">Instalar Multimundos</button>`
+          : '<p>En Chrome: tocá el menú <b>⋮</b> y elegí <b>Instalar aplicación</b> (o <b>Agregar a la pantalla principal</b>). En iPhone: botón <b>Compartir</b> → <b>Agregar a inicio</b>.</p>'}
+      </section>` : ''}
+    <section class="tarjeta">
+      <h3>Seguridad</h3>
+      <p>Si cerrás la app, durante ${SESION_MIN} minutos se vuelve a abrir sin contraseña. Si prestás el celular o lo dejás en algún lado, tocá <b>Salir</b>.</p>
+      <button class="btn btn-peligro-sec btn-ancho" data-accion="salir">${ICONOS.salir} Salir</button>
+    </section>
+    <p class="acceso-pie">Multimundos móvil · versión ${esc(VERSION_MOVIL)}</p>`;
+}
+
+/* =========================================================
+   Hojas (ventanas que suben desde abajo)
+   ========================================================= */
+function describirRechazo(x) {
+  const f = x.fila || {};
+  let que;
+  if (x.tabla === 'clientes') que = `Cliente NT ${esc(f.nt)} ${esc(f.nombre)}`;
+  else if (x.tabla === 'ventas') que = `Venta ${esc(f.articulo)} del ${fecha(f.fecha)}`;
+  else if (x.tabla === 'avisos') que = 'Registro de WhatsApp';
+  else que = `Cobro de ${pesos(f.monto)} del ${fecha(f.fecha)}`;
+  const err = String(x.error || '');
+  const motivo = /row-level security/i.test(err) ? 'la nube no lo permitió' : /foreign key/i.test(err) ? 'falta el cliente o la venta en la nube' : esc(err);
+  return `${que}: ${motivo}`;
+}
+
+const hojaAbierta = () => !!$('#hoja-root .hoja');
+function abrirHoja({ titulo, sub = '', cuerpo, pie = '' }) {
+  cerrarHoja(true);
+  $('#hoja-root').innerHTML = `
+    <div class="hoja-fondo" data-accion="cerrar-hoja"></div>
+    <section class="hoja" role="dialog" aria-modal="true">
+      <div class="hoja-cab">
+        <div><h2>${titulo}</h2>${sub ? `<small>${sub}</small>` : ''}</div>
+        <button class="icono-btn" data-accion="cerrar-hoja" aria-label="Cerrar">${ICONOS.cerrar}</button>
+      </div>
+      <div class="hoja-cuerpo">${cuerpo}</div>
+      ${pie ? `<div class="hoja-pie">${pie}</div>` : ''}
+    </section>`;
+  document.body.classList.add('con-hoja');
+  historialEmpujar('hoja');
+  return $('#hoja-root .hoja');
+}
+function cerrarHoja(sinHistorial = false) {
+  if (!hojaAbierta()) return;
+  $('#hoja-root').innerHTML = '';
+  document.body.classList.remove('con-hoja');
+  if (!sinHistorial && history.state?.mm === 'hoja') { ignorarPop = true; history.back(); }
+  pintar();
+}
+function mostrarError(form, msg, campo) {
+  const el = $('.error-form', form);
+  if (el) { el.textContent = msg; el.hidden = false; }
+  const input = campo && form.elements[campo];
+  if (input) { input.focus(); input.classList.add('con-error'); input.addEventListener('input', () => input.classList.remove('con-error'), { once: true }); }
+}
+
+/* ---------- Botón "atrás" del celular: cierra la hoja o la ficha en vez de salir de la app ---------- */
+let ignorarPop = false;
+function historialEmpujar(que) { history.pushState({ mm: que }, ''); }
+window.addEventListener('popstate', () => {
+  if (ignorarPop) { ignorarPop = false; return; }
+  if (hojaAbierta()) { cerrarHoja(true); return; }
+  if (ui.ficha) { ui.ficha = null; pintar(); }
+});
+
+/* =========================================================
+   Cobrar
+   ========================================================= */
+function formCobro(ventaId) {
+  if (!puedeCargar()) return;
+  const v = buscarVenta(ventaId);
+  const c = v && buscarCliente(v.clienteId);
+  if (!puedeVerCliente(c)) return;
+  const e = MM.estadoVenta(v);
+  if (e.saldo <= 0) return toast('Esta venta ya está pagada', 'error');
+  const restantes = Math.max(1, Math.ceil(e.saldo / v.monto - 1e-9));
+  const tieneWA = !!WA.telefonoWhatsApp(c.telefono);
+  const hoja = abrirHoja({
+    titulo: 'Registrar cobro',
+    sub: `${esc(c.nombre)} · NT ${esc(c.nt)} · ${esc(v.articulo)}`,
+    cuerpo: `
+      <div class="venta-numeros">
+        <div><span>Cuota</span><b>${pesos(v.monto)}</b></div>
+        <div><span>Pagas</span><b>${e.cuotasPagadas}/${v.cuotas}</b></div>
+        <div><span>Saldo</span><b>${pesos(e.saldo)}</b></div>
+      </div>
+      ${e.deuda > 0 ? `
+        <div class="aviso aviso-malo con-boton"><span>Debe ${e.cuotasAtrasadas} cuota(s): <b>${pesos(e.deuda)}</b></span>
+          <button type="button" class="btn btn-chico btn-peligro" id="al-dia">Cobrar lo atrasado</button></div>` : ''}
+      <form id="f-cobro" class="form" autocomplete="off" novalidate>
+        <div class="campo"><span>Cuotas que paga</span>
+          <div class="stepper"><button type="button" data-paso="-1" aria-label="Una menos">−</button><input name="cant" inputmode="numeric" value="1"><button type="button" data-paso="1" aria-label="Una más">+</button></div>
+        </div>
+        <label class="campo"><span>Monto que cobrás</span><div class="prefijo"><i>$</i><input name="monto" inputmode="decimal" value="${Math.min(v.monto, e.saldo)}"></div></label>
+        <div class="resumen-box" id="resumen-cobro"></div>
+        ${tieneWA ? `<label class="check"><input type="checkbox" name="comprobante" ${localStorage.getItem('mmpc-wa-comprobante') === '0' ? '' : 'checked'}> Mandar comprobante por WhatsApp</label>` : ''}
+        <div class="error-form" hidden></div>
+      </form>`,
+    pie: `<button class="btn btn-cobrar btn-grande btn-ancho" type="submit" form="f-cobro">${ICONOS.pesos} Registrar cobro</button>`,
+  });
+  const form = $('#f-cobro', hoja);
+  const f = form.elements;
+  const resumen = () => {
+    const m = numero(f.monto.value);
+    const box = $('#resumen-cobro', hoja);
+    if (!(m > 0)) { box.innerHTML = 'Ingresá el monto que paga el cliente.'; return; }
+    const nuevo = Math.max(0, Math.round((e.saldo - m) * 100) / 100);
+    box.innerHTML = `Saldo después: <b>${pesos(nuevo)}</b>${nuevo === 0 ? ' · <b class="verde">¡Venta cancelada!</b>' : ''}
+      ${m > e.saldo ? `<br><span class="rojo">Supera el saldo (${pesos(e.saldo)}).</span>` : ''}<br><small>Queda registrado con la fecha y hora de ahora.</small>`;
+  };
+  const ponerCant = (n) => {
+    n = Math.max(1, Math.min(restantes, n || 1));
+    f.cant.value = n;
+    f.monto.value = String(Math.min(Math.round(n * v.monto * 100) / 100, e.saldo));
+    resumen();
+  };
+  $$('[data-paso]', form).forEach((b) => b.addEventListener('click', () => ponerCant((parseInt(f.cant.value, 10) || 1) + Number(b.dataset.paso))));
+  f.cant.addEventListener('input', () => { const n = parseInt(f.cant.value, 10); if (n > 0) ponerCant(n); });
+  f.monto.addEventListener('input', resumen);
+  $('#al-dia', hoja)?.addEventListener('click', () => { ponerCant(e.cuotasAtrasadas); f.monto.value = String(Math.min(e.deuda, e.saldo)); resumen(); });
+  resumen();
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const m = Math.round(numero(f.monto.value) * 100) / 100;
+    if (!(m > 0)) return mostrarError(form, 'Ingresá un monto mayor a cero.', 'monto');
+    if (m > e.saldo + 0.001) return mostrarError(form, `El monto no puede superar el saldo de ${pesos(e.saldo)}.`, 'monto');
+    const hoy = MM.hoy();
+    if (hoy < v.fecha) return mostrarError(form, 'La fecha del celular es anterior a la venta: revisá la fecha y hora del teléfono.');
+    const pago = { id: uid(), fecha: hoy, monto: m, creado: new Date().toISOString(), cobradoPor: sesion.id };
+    v.pagos.push(pago);
+    const comprobante = f.comprobante?.checked;
+    if (f.comprobante) localStorage.setItem('mmpc-wa-comprobante', comprobante ? '1' : '0');
+    cerrarHoja();
+    guardar();
+    const n = MM.estadoVenta(v);
+    const sem = MM.semana(hoy);
+    const miSemana = sumar(listaCobros({ por: sesion.id, desde: sem.inicio, hasta: sem.fin }));
+    toast(`Cobro de ${pesos(m)} registrado${n.estado === 'cancelada' ? ` · ¡${v.articulo} quedó pagado!` : ''} · mi semana: ${pesos(miSemana)}`);
+    if (comprobante) setTimeout(() => formWhatsApp({ ventaId: v.id, tipo: 'cobro', pago }), 250);
+  });
+}
+
+/* =========================================================
+   WhatsApp: arma el mensaje y abre la aplicación de WhatsApp
+   ========================================================= */
+function formWhatsApp({ clienteId, ventaId, tipo, pago } = {}) {
+  if (!puedeCargar()) return;
+  const c = buscarCliente(clienteId) || buscarCliente(buscarVenta(ventaId)?.clienteId);
+  if (!puedeVerCliente(c)) return;
+  const numeroWA = WA.telefonoWhatsApp(c.telefono);
+  if (!numeroWA) return toast('El teléfono de este cliente no sirve para WhatsApp', 'error');
+  const ventas = ventasDe(c.id);
+  let venta = ventaId ? buscarVenta(ventaId) : null;
+  if (!venta && tipo !== 'bienvenida') venta = ventas.find((v) => MM.estadoVenta(v).estado !== 'cancelada') || ventas[0] || null;
+  if (!tipo) {
+    const e = venta ? MM.estadoVenta(venta) : null;
+    tipo = !venta ? 'bienvenida' : e.estado === 'moroso' || e.estado === 'vencida' ? 'atraso' : 'recordatorio';
+  }
+  const cfg = configWA();
+  const yaBienvenida = !!avisoPrevio({ clienteId: c.id, tipo: 'bienvenida' });
+  const tipos = Object.entries(WA.TIPOS).filter(([k]) => (k === 'bienvenida' || venta) && (k !== 'cobro' || pago || (venta && venta.pagos.length)));
+  const hoja = abrirHoja({
+    titulo: 'Mensaje de WhatsApp',
+    sub: `${esc(c.nombre)} · ${esc(WA.telefonoLegible(numeroWA))}`,
+    cuerpo: `
+      <form id="f-wa" class="form" autocomplete="off" novalidate>
+        <label class="campo"><span>Tipo de mensaje</span>
+          <select name="tipo">${tipos.map(([k, t]) => `<option value="${k}" ${k === tipo ? 'selected' : ''}>${esc(t.titulo)}</option>`).join('')}</select></label>
+        ${ventas.length > 1 ? `<label class="campo"><span>Venta</span>
+          <select name="venta">${ventas.map((v) => `<option value="${esc(v.id)}" ${venta && v.id === venta.id ? 'selected' : ''}>${esc(v.articulo)} · ${fecha(v.fecha)}</option>`).join('')}</select></label>` : ''}
+        <label class="check" id="con-bienvenida" hidden><input type="checkbox" name="bienvenida" ${yaBienvenida ? '' : 'checked'}> Incluir la bienvenida al principio</label>
+        <div id="wa-previo"></div>
+        <label class="campo"><span>Mensaje (lo podés cambiar)</span><textarea name="texto" rows="8" maxlength="3000"></textarea></label>
+        <div class="error-form" hidden></div>
+      </form>`,
+    pie: `<button class="btn btn-wa btn-grande btn-ancho" type="submit" form="f-wa">${ICONOS.whatsapp} Abrir WhatsApp</button>`,
+  });
+  const form = $('#f-wa', hoja);
+  const f = form.elements;
+  const ventaElegida = () => (f.venta ? buscarVenta(f.venta.value) : venta);
+  const armar = () => {
+    const t = f.tipo.value;
+    const v = ventaElegida();
+    const ultimoPago = pago || v?.pagos.slice().sort((a, b) => (a.creado || '').localeCompare(b.creado || '')).at(-1);
+    const vars = WA.variables(c, t === 'bienvenida' ? null : v, { empresa: cfg.empresa, tipo: t, pago: t === 'cobro' ? ultimoPago : null });
+    let texto = WA.completar(cfg.plantillas[t], vars);
+    $('#con-bienvenida', form).hidden = t !== 'venta';
+    if (t === 'venta' && f.bienvenida.checked) texto = WA.completar(cfg.plantillas.bienvenida, vars) + '\n\n' + texto;
+    f.texto.value = texto;
+    const e = v ? MM.estadoVenta(v) : null;
+    const previo = avisoPrevio({ clienteId: c.id, ventaId: t === 'bienvenida' ? null : v?.id, tipo: t, vence: e?.proximoVenc });
+    $('#wa-previo', form).innerHTML = previo
+      ? `<div class="aviso aviso-naranja">Este mensaje ya se mandó el ${fechaCorta(diaLocal(previo.creado))} a las ${hora(previo.creado)} (${esc(nombreUsuario(previo.enviadoPor))}).</div>` : '';
+  };
+  f.tipo.addEventListener('change', armar);
+  f.venta?.addEventListener('change', armar);
+  f.bienvenida.addEventListener('change', armar);
+  armar();
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const t = f.tipo.value;
+    const v = t === 'bienvenida' ? null : ventaElegida();
+    const texto = f.texto.value.trim();
+    if (!texto) return mostrarError(form, 'El mensaje está vacío.', 'texto');
+    const ahora = new Date().toISOString();
+    const registrar = (tp) => datos.avisos.push({
+      id: uid(), clienteId: c.id, ventaId: v ? v.id : null, tipo: tp,
+      vence: tp === 'recordatorio' && v ? MM.estadoVenta(v).proximoVenc : null,
+      texto: tp === t ? texto : '', creado: ahora, enviadoPor: sesion.id,
+    });
+    registrar(t);
+    if (t === 'venta' && f.bienvenida.checked && !yaBienvenida) registrar('bienvenida');
+    guardar();
+    cerrarHoja();
+    // En el celular, este enlace abre directamente la aplicación de WhatsApp
+    window.open(WA.enlace(numeroWA, texto, 'web'), '_blank', 'noopener');
+  });
+}
+
+/* =========================================================
+   Alta de cliente
+   ========================================================= */
+const deCartera = (vendedorId) => datos.clientes.filter((c) => (c.vendedorId || null) === (vendedorId || null));
+function ntLibre(vendedorId) {
+  const usados = new Set(deCartera(vendedorId).map((c) => parseInt(c.nt, 10)).filter((n) => !isNaN(n)));
+  let n = 1;
+  while (usados.has(n)) n++;
+  return n;
+}
+function formCliente() {
+  if (!puedeCargar()) return;
+  const cartera0 = esAdmin() ? null : sesion.id;
+  const hoja = abrirHoja({
+    titulo: 'Agregar cliente',
+    sub: esAdmin() ? 'Elegí en qué cartera queda' : 'Queda en tu cartera',
+    cuerpo: `
+      <form id="f-cliente" class="form" autocomplete="off" novalidate>
+        <label class="campo"><span>Nombre y apellido *</span><input name="nombre" maxlength="80" autocapitalize="words"></label>
+        <label class="campo"><span>Dirección</span><input name="direccion" maxlength="120" autocapitalize="words"></label>
+        <label class="campo"><span>Teléfono celular</span><input name="telefono" type="tel" inputmode="tel" maxlength="30" placeholder="Ej: 249 401-0249"><small id="ayuda-tel" class="sub"></small></label>
+        ${esAdmin() ? `<label class="campo"><span>Vendedor (cartera)</span><select name="vendedor"><option value="">Sin vendedor</option>
+          ${vendedores().map((u) => `<option value="${esc(u.id)}">${esc(u.nombre)}</option>`).join('')}</select></label>` : ''}
+        <label class="campo"><span>NT · número de tarjeta *</span><input name="nt" inputmode="numeric" maxlength="8" value="${ntLibre(cartera0)}"><small class="sub" id="nt-ayuda">Sugerido: el primer número libre de la cartera</small></label>
+        <label class="check"><input type="checkbox" name="seguir" checked> Cargar una venta para este cliente</label>
+        <div class="error-form" hidden></div>
+      </form>`,
+    pie: `<button class="btn btn-primario btn-grande btn-ancho" type="submit" form="f-cliente">Guardar cliente</button>`,
+  });
+  const form = $('#f-cliente', hoja);
+  const f = form.elements;
+  const ayudaTel = () => {
+    const t = f.telefono.value.trim();
+    const n = WA.telefonoWhatsApp(t);
+    $('#ayuda-tel', form).innerHTML = !t ? 'Con código de área, para poder mandarle WhatsApp.'
+      : n ? `<span class="verde">✓ WhatsApp: ${esc(WA.telefonoLegible(n))}</span>` : '<span class="rojo">Falta el código de área (por ejemplo 249).</span>';
+  };
+  f.telefono.addEventListener('input', ayudaTel);
+  ayudaTel();
+  f.vendedor?.addEventListener('change', () => { f.nt.value = ntLibre(f.vendedor.value || null); });
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const nombre = f.nombre.value.trim().replace(/\s+/g, ' ');
+    const nt = f.nt.value.trim();
+    if (!nombre) return mostrarError(form, 'Ingresá el nombre y apellido.', 'nombre');
+    if (!/^\d+$/.test(nt) || parseInt(nt, 10) < 1) return mostrarError(form, 'El NT tiene que ser un número entero (por ejemplo 125).', 'nt');
+    const ntLimpio = String(parseInt(nt, 10));
+    const cartera = esAdmin() ? (f.vendedor.value || null) : sesion.id;
+    const repetido = deCartera(cartera).find((x) => String(x.nt) === ntLimpio);
+    if (repetido) return mostrarError(form, `El NT ${ntLimpio} ya es de ${repetido.nombre}. Usá otro (el ${ntLibre(cartera)} está libre).`, 'nt');
+    const id = uid();
+    datos.clientes.push({
+      id, nombre, nt: ntLimpio, direccion: f.direccion.value.trim(), telefono: f.telefono.value.trim(),
+      vendedorId: cartera, creado: new Date().toISOString(), cargadoPor: sesion.id,
+    });
+    const seguir = f.seguir.checked;
+    cerrarHoja(true);
+    guardar();
+    toast(`Cliente ${nombre} agregado (NT ${ntLimpio})`);
+    ui.ficha = id;
+    if (history.state?.mm === 'hoja') history.replaceState({ mm: 'ficha' }, ''); else historialEmpujar('ficha');
+    pintar();
+    window.scrollTo(0, 0);
+    if (seguir) setTimeout(() => formVenta(id), 150);
+    else if (configWA().ofrecerAlCargar && WA.telefonoWhatsApp(f.telefono.value)) setTimeout(() => formWhatsApp({ clienteId: id, tipo: 'bienvenida' }), 150);
+  });
+}
+
+/* =========================================================
+   Alta de venta
+   ========================================================= */
+const DIAS_ATRAS_VENDEDOR = 7;
+function formVenta(clienteId) {
+  if (!puedeCargar()) return;
+  const c = buscarCliente(clienteId);
+  if (!puedeVerCliente(c)) return;
+  const hoy = MM.hoy();
+  const min = esAdmin() ? MM.sumarMeses(hoy, -36) : MM.sumarDias(hoy, -DIAS_ATRAS_VENDEDOR);
+  const hoja = abrirHoja({
+    titulo: 'Agregar venta',
+    sub: `${esc(c.nombre)} · NT ${esc(c.nt)}`,
+    cuerpo: `
+      <form id="f-venta" class="form" autocomplete="off" novalidate>
+        <label class="campo"><span>Artículo o producto *</span><input name="articulo" maxlength="80" placeholder="Ej: Ventilador de pie"></label>
+        <label class="campo"><span>Fecha de venta *</span><input name="fecha" type="date" value="${hoy}" max="${hoy}" min="${min}">
+          ${esAdmin() ? '' : `<small class="sub">Hasta ${DIAS_ATRAS_VENDEDOR} días atrás. Para fechas anteriores, pedíselo al Admin.</small>`}</label>
+        <div class="campo"><span>Plan *</span>
+          <div class="planes">${['S', 'Q', 'M'].map((p) => `
+            <label class="plan-opcion"><input type="radio" name="plan" value="${p}" ${p === 'S' ? 'checked' : ''}>
+              <span>${planChip(p)}<b>${MM.PLANES[p].nombre}</b><small>${p === 'S' ? 'Cada 7 días' : p === 'Q' ? 'Cada 15 días' : 'Cada mes'}</small></span></label>`).join('')}
+          </div></div>
+        <div class="fila2">
+          <label class="campo"><span>Cuotas *</span><input name="cuotas" inputmode="numeric" maxlength="3"></label>
+          <label class="campo"><span>Monto de cuota *</span><div class="prefijo"><i>$</i><input name="monto" inputmode="decimal" maxlength="12"></div></label>
+        </div>
+        <div class="resumen-box" id="resumen-venta"></div>
+        <div class="error-form" hidden></div>
+      </form>`,
+    pie: `<button class="btn btn-primario btn-grande btn-ancho" type="submit" form="f-venta">Guardar venta</button>`,
+  });
+  const form = $('#f-venta', hoja);
+  const f = form.elements;
+  const leer = () => ({
+    articulo: f.articulo.value.trim(), fecha: f.fecha.value,
+    plan: $('input[name=plan]:checked', form)?.value || 'S',
+    cuotas: parseInt(f.cuotas.value, 10), monto: numero(f.monto.value),
+  });
+  const actualizar = () => {
+    const x = leer();
+    const box = $('#resumen-venta', hoja);
+    const total = x.cuotas > 0 && x.monto > 0 ? Math.round(x.cuotas * x.monto * 100) / 100 : NaN;
+    if (isNaN(total) || !x.fecha) { box.innerHTML = 'Completá cuotas y monto para ver el plan de pagos.'; return; }
+    const prueba = { fecha: x.fecha, plan: x.plan, cuotas: x.cuotas, monto: x.monto };
+    box.innerHTML = `Total: <b>${pesos(total)}</b> en ${x.cuotas} cuota${x.cuotas === 1 ? '' : 's'} de <b>${pesos(x.monto)}</b>
+      <br>Primera cuota: <b>${fechaDia(MM.vencimiento(prueba, 1))}</b> · última: <b>${fecha(MM.vencimiento(prueba, x.cuotas))}</b>`;
+  };
+  ['cuotas', 'monto', 'fecha'].forEach((n) => f[n].addEventListener('input', actualizar));
+  $$('input[name=plan]', form).forEach((r) => r.addEventListener('change', actualizar));
+  actualizar();
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const x = leer();
+    if (!x.articulo) return mostrarError(form, 'Ingresá el artículo o producto.', 'articulo');
+    if (!x.fecha) return mostrarError(form, 'Ingresá la fecha de venta.', 'fecha');
+    if (x.fecha > MM.hoy()) return mostrarError(form, 'La fecha de venta no puede ser posterior a hoy.', 'fecha');
+    if (x.fecha < min) return mostrarError(form, esAdmin() ? 'La fecha tiene más de 3 años: revisá el año.' : `Solo podés cargar ventas de los últimos ${DIAS_ATRAS_VENDEDOR} días.`, 'fecha');
+    if (!(x.cuotas >= 1 && x.cuotas <= 520)) return mostrarError(form, 'La cantidad de cuotas tiene que ser entre 1 y 520.', 'cuotas');
+    if (!(x.monto > 0)) return mostrarError(form, 'Ingresá el monto de cada cuota.', 'monto');
+    const total = Math.round(x.cuotas * x.monto * 100) / 100;
+    const id = uid();
+    datos.ventas.push({ id, clienteId: c.id, articulo: x.articulo, fecha: x.fecha, plan: x.plan, cuotas: x.cuotas, monto: x.monto,
+      saldoInicial: total, pagos: [], creado: new Date().toISOString(), cargadoPor: sesion.id });
+    cerrarHoja();
+    guardar();
+    toast(`Venta cargada: ${x.articulo}`);
+    if (configWA().ofrecerAlCargar && WA.telefonoWhatsApp(c.telefono)) setTimeout(() => formWhatsApp({ ventaId: id, tipo: 'venta' }), 250);
+  });
+}
+
+/* =========================================================
+   Avisos cortos
+   ========================================================= */
+function toast(msg, tipo) {
+  const el = document.createElement('div');
+  el.className = 'toast' + (tipo ? ' ' + tipo : '');
+  el.textContent = msg;
+  $('#toast-root').appendChild(el);
+  setTimeout(() => { el.classList.add('saliendo'); setTimeout(() => el.remove(), 320); }, tipo === 'error' ? 5000 : 3400);
+}
+
+/* =========================================================
+   Clics
+   ========================================================= */
+const ACCIONES = {
+  vista: (d) => { ui.vista = d.vista; ui.ficha = null; pintar(); window.scrollTo(0, 0); },
+  filtro: (d) => { ui.filtro = d.filtro; ui.mostrar = 60; pintar(); },
+  'mostrar-mas': () => { ui.mostrar += 100; pintarListaClientes(); },
+  ficha: (d) => { if (d.id) abrirFicha(d.id); },
+  atras: () => { if (history.state?.mm === 'ficha') history.back(); else { ui.ficha = null; pintar(); } },
+  'cerrar-hoja': () => cerrarHoja(),
+  cobrar: (d) => formCobro(d.venta),
+  whatsapp: (d) => formWhatsApp({ clienteId: d.cliente, ventaId: d.venta, tipo: d.tipo }),
+  'nuevo-cliente': () => formCliente(),
+  'nueva-venta': (d) => formVenta(d.cliente),
+  'tab-morosos': (d) => { ui.tabMorosos = d.tab; pintar(); },
+  semana: (d) => { ui.semanaOffset = Math.min(0, ui.semanaOffset + Number(d.paso)); pintar(); },
+  sincronizar: () => { Nube.sincronizar(); toast(estadoNube.enLinea ? 'Sincronizando…' : 'Sin señal: se intenta solo cuando vuelva'); },
+  'descartar-rechazados': async () => {
+    if (!confirm('Se descartan los cambios que la nube no aceptó y se vuelve a bajar la versión de la nube. ¿Seguir?')) return;
+    await Nube.descartarRechazados();
+    toast('Listo: se descartaron');
+  },
+  instalar: async () => { if (!avisoInstalar) return; avisoInstalar.prompt(); await avisoInstalar.userChoice; avisoInstalar = null; pintar(); },
+  salir: () => { if (estadoNube.pendientes && !confirm(`Hay ${estadoNube.pendientes} cambio(s) sin subir. Si salís, se suben la próxima vez que ingreses en este celular. ¿Salir igual?`)) return; cerrarSesion(); },
+};
+document.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-accion]');
+  if (!el || el.disabled) return;
+  const fn = ACCIONES[el.dataset.accion];
+  if (fn) { ev.preventDefault(); fn(el.dataset); }
+  recordarSesion();
+});
+
+/* ---------- Actividad: renueva los 30 minutos; al volver a la app revisa si venció ---------- */
+document.addEventListener('visibilitychange', () => {
+  if (!sesion) return;
+  if (document.visibilityState === 'hidden') recordarSesion(true);
+  else if (!leerSesionGuardada()) cerrarSesion('Pasaron más de 30 minutos sin usar la app: ingresá de nuevo.');
+  else { recordarSesion(true); Nube.sincronizar(); }
+});
+
+/* =========================================================
+   Actualizaciones de la app (service worker)
+   ========================================================= */
+function registrarServiceWorker() {
+  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    const avisar = (w) => {
+      if (!w || !navigator.serviceWorker.controller) return;
+      const el = document.createElement('button');
+      el.className = 'aviso-version';
+      el.textContent = 'Hay una versión nueva de la app · Tocá para actualizar';
+      el.addEventListener('click', () => w.postMessage('actualizar'));
+      document.body.appendChild(el);
+    };
+    if (reg.waiting) avisar(reg.waiting);
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      w?.addEventListener('statechange', () => { if (w.state === 'installed') avisar(w); });
+    });
+    setInterval(() => reg.update().catch(() => {}), 60 * 60 * 1000);
+  }).catch(() => { /* sin service worker la app igual funciona con señal */ });
+  let recargando = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!recargando) { recargando = true; location.reload(); } });
+}
+
+/* =========================================================
+   Arranque
+   ========================================================= */
+(async function arrancar() {
+  registrarServiceWorker();
+  const guardada = leerSesionGuardada();
+  if (guardada) {
+    try { await iniciarSesion(guardada.perfil, null, false, guardada); return; }
+    catch (e) { console.warn('No se pudo retomar la sesión:', e); olvidarSesion(); }
+  }
+  pantallaAcceso();
+})();
