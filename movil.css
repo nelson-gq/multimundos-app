@@ -241,3 +241,14 @@ a { color: inherit; }
 .toast.saliendo { opacity: 0; }
 .aviso-version { position: fixed; top: calc(66px + var(--arriba)); left: 12px; right: 12px; z-index: 30; border: 0; border-radius: 12px; padding: 13px 14px;
   background: #fef3c7; color: #78350f; font-weight: 650; font-size: 14.5px; box-shadow: var(--shadow); }
+
+/* Ingreso con huella */
+.huella-acceso { text-align: center; }
+.huella-acceso .btn-grande svg { width: 24px; height: 24px; }
+.huella-grande { display: flex; justify-content: center; margin: 4px 0 10px; color: var(--primary-ink); }
+.huella-grande svg { width: 64px; height: 64px; stroke-width: 1.6; }
+.lista-chica { margin: 8px 0 12px; padding-left: 20px; font-size: 13.5px; color: var(--muted); }
+.lista-chica li { margin: 4px 0; }
+.fila-botones { display: grid; grid-template-columns: 1fr 1.6fr; gap: 10px; }
+.aviso svg { width: 18px; height: 18px; vertical-align: -4px; }
+[hidden] { display: none !important; }

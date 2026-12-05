@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.0.0';
+const VERSION_MOVIL = '1.1.0';
 
 /* =========================================================
    Utilidades
@@ -43,6 +43,7 @@ const ICONOS = {
   sync: I('<path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v3.5h3.5M4 13a8 8 0 0 0 14.6 4.5M20 20v-3.5h-3.5"/>'),
   salir: I('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/>'),
   chev: I('<path d="m9 6 6 6-6 6"/>'),
+  huella: I('<path d="M6.5 6.5A7.5 7.5 0 0 1 19.5 12v1.5M4.5 10a7.6 7.6 0 0 0-.3 2.2V14M12 7.5A4.5 4.5 0 0 1 16.5 12v2.5c0 2-.5 3.8-1.4 5.3M7.5 12a4.5 4.5 0 0 1 2-3.7M7.5 12v2.2c0 2.2-.6 4.1-1.7 5.6M12 11.5v3c0 2.6-.8 4.9-2.2 6.7"/>'),
   bolsa: I('<path d="M5 8h14l-1 12H6L5 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>'),
 };
 
@@ -119,6 +120,91 @@ function leerSesionGuardada() {
 }
 const olvidarSesion = () => localStorage.removeItem(CLAVE_SESION);
 
+/* ---------- Ingreso con huella (o cara / PIN del celular) ----------
+   Usa una "llave de acceso" del celular (WebAuthn) con la extensión PRF: el celular entrega un secreto
+   SOLO después de verificar la huella, y con ese secreto se cifra la contraseña guardada.
+   La huella nunca sale del teléfono; sin el dedo, lo guardado es ilegible. Cada 30 días pide la contraseña. */
+const CLAVE_HUELLA = 'mm-movil-huella';
+const CLAVE_HUELLA_NO = 'mm-movil-huella-no';
+const HUELLA_DIAS = 30;
+const aB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const deB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const azar = (n) => crypto.getRandomValues(new Uint8Array(n));
+let huellaPosible = false;
+
+function huellaGuardada() {
+  try {
+    const h = JSON.parse(localStorage.getItem(CLAVE_HUELLA) || 'null');
+    return h?.cred && h.usuario && h.datos ? h : null;
+  } catch (_) { return null; }
+}
+const huellaVence = (h) => h.creada + HUELLA_DIAS * 864e5;
+const huellaVencida = (h) => Date.now() > huellaVence(h) || Date.now() < h.creada;
+const olvidarHuella = () => localStorage.removeItem(CLAVE_HUELLA);
+const huellaDe = (usuario) => { const h = huellaGuardada(); return h && h.usuario === usuario && !huellaVencida(h) ? h : null; };
+
+async function huellaDisponible() {
+  try {
+    if (!window.isSecureContext || !window.PublicKeyCredential) return false;
+    if (!(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())) return false;
+    if (PublicKeyCredential.getClientCapabilities) {
+      const cap = await PublicKeyCredential.getClientCapabilities();
+      if (cap && cap['extension:prf'] === false) return false;
+    }
+    return true;
+  } catch (_) { return false; }
+}
+
+async function llaveDe(secreto) {
+  const base = await crypto.subtle.importKey('raw', secreto, 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: new TextEncoder().encode('multimundos-huella-v1') },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+// Pide la huella y devuelve el secreto que entrega el celular para esa llave
+async function pedirSecreto(credId, sal) {
+  const a = await navigator.credentials.get({ publicKey: {
+    challenge: azar(32), timeout: 60000, userVerification: 'required',
+    allowCredentials: [{ type: 'public-key', id: credId }],
+    extensions: { prf: { eval: { first: sal } } },
+  } });
+  const s = a?.getClientExtensionResults?.().prf?.results?.first;
+  if (!s) throw Object.assign(new Error('Este celular no permite guardar la contraseña con la huella.'), { name: 'SinPRF' });
+  return s;
+}
+
+async function activarHuella(perfil, clave) {
+  const sal = azar(32);
+  const cred = await navigator.credentials.create({ publicKey: {
+    rp: { name: 'Multimundos' },
+    user: { id: azar(16), name: perfil.usuario, displayName: perfil.nombre },
+    challenge: azar(32), timeout: 60000, attestation: 'none',
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+    authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+    extensions: { prf: { eval: { first: sal } } },
+  } });
+  const prf = cred.getClientExtensionResults?.().prf;
+  if (!prf?.enabled && !prf?.results?.first) throw Object.assign(new Error('Este celular no permite guardar la contraseña con la huella.'), { name: 'SinPRF' });
+  const secreto = prf.results?.first || await pedirSecreto(cred.rawId, sal);
+  const iv = azar(12);
+  const cifrado = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await llaveDe(secreto),
+    new TextEncoder().encode(JSON.stringify({ usuario: perfil.usuario, clave })));
+  localStorage.setItem(CLAVE_HUELLA, JSON.stringify({
+    usuario: perfil.usuario, nombre: perfil.nombre, cred: aB64(cred.rawId), sal: aB64(sal),
+    iv: aB64(iv), datos: aB64(cifrado), creada: Date.now(),
+  }));
+  localStorage.removeItem(CLAVE_HUELLA_NO);
+}
+
+async function claveConHuella(h) {
+  const secreto = await pedirSecreto(deB64(h.cred), deB64(h.sal));
+  const plano = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deB64(h.iv) }, await llaveDe(secreto), deB64(h.datos));
+  const d = JSON.parse(new TextDecoder().decode(plano));
+  if (d.usuario !== h.usuario || !d.clave) throw new Error('La llave guardada no corresponde a este usuario.');
+  return d.clave;
+}
+
 /* =========================================================
    Cálculos (iguales a los de la PC)
    ========================================================= */
@@ -185,20 +271,40 @@ const VISTAS = [
 function pantallaAcceso(mensaje = '') {
   sesion = null;
   cerrarHoja(true);
+  let h = huellaGuardada();
+  if (h && huellaVencida(h)) {
+    olvidarHuella(); h = null;
+    mensaje = mensaje || `Pasaron ${HUELLA_DIAS} días: ingresá con tu contraseña. Después podés volver a usar la huella.`;
+  }
   $('#app').innerHTML = `
     <div class="acceso">
       <img class="acceso-logo" src="img/logo.png" alt="Multimundos">
-      <form id="f-acceso" class="tarjeta form" autocomplete="off" novalidate>
+      ${h ? `
+      <div id="huella-acceso" class="tarjeta form huella-acceso">
+        <h1>Hola, ${esc(String(h.nombre || h.usuario).split(' ')[0])}</h1>
+        <p class="sub">@${esc(h.usuario)}</p>
+        <div class="error-form" ${mensaje ? '' : 'hidden'}>${esc(mensaje)}</div>
+        <button class="btn btn-primario btn-grande" type="button" id="btn-huella">${ICONOS.huella} Entrar con huella</button>
+        <button class="btn btn-texto" type="button" id="usar-clave">Usar contraseña u otro usuario</button>
+      </div>` : ''}
+      <form id="f-acceso" class="tarjeta form" autocomplete="off" novalidate ${h ? 'hidden' : ''}>
         <h1>Ingresar</h1>
         <label class="campo"><span>Usuario</span><input name="usuario" maxlength="30" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="username"></label>
         <label class="campo"><span>Contraseña</span><input name="clave" type="password" maxlength="72" autocomplete="current-password"></label>
-        <div class="error-form" ${mensaje ? '' : 'hidden'}>${esc(mensaje)}</div>
+        <div class="error-form" ${mensaje && !h ? '' : 'hidden'}>${esc(mensaje)}</div>
         <button class="btn btn-primario btn-grande" type="submit">Ingresar</button>
         <button class="btn btn-texto" type="button" id="olvide">¿Olvidaste tu contraseña?</button>
       </form>
       <p class="acceso-pie">Multimundos móvil · versión ${esc(VERSION_MOVIL)}</p>
     </div>`;
   const form = $('#f-acceso');
+  if (h) {
+    $('#usar-clave').addEventListener('click', () => {
+      $('#huella-acceso').remove(); form.hidden = false;
+      form.elements.usuario.value = h.usuario; form.elements.clave.focus();
+    });
+    $('#btn-huella').addEventListener('click', () => entrarConHuella(h));
+  }
   $('#olvide').addEventListener('click', () => pantallaRecuperar(form.elements.usuario.value.trim().toLowerCase()));
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -286,7 +392,84 @@ function errorClave(c) {
   return '';
 }
 
-async function iniciarSesion(perfil, clave, offline, guardada = null) {
+async function entrarConHuella(h) {
+  const tarjeta = $('#huella-acceso');
+  const b = $('#btn-huella');
+  const restaurar = () => { b.disabled = false; b.innerHTML = `${ICONOS.huella} Entrar con huella`; };
+  b.disabled = true; b.textContent = 'Esperando la huella…';
+  let clave;
+  try { clave = await claveConHuella(h); }
+  catch (e) {
+    restaurar();
+    if (e.name === 'NotAllowedError' || e.name === 'AbortError') return mostrarError(tarjeta, 'No se leyó la huella. Probá de nuevo o usá la contraseña.');
+    console.warn('Huella:', e);
+    olvidarHuella();
+    return pantallaAcceso('No se pudo usar la huella en este celular. Ingresá con tu contraseña.');
+  }
+  b.textContent = 'Ingresando…';
+  const r = await Nube.ingresar(h.usuario, clave, { hash: hashClave, nuevaSal });
+  if (r.error) {
+    restaurar();
+    if (/incorrectos/i.test(r.error)) { olvidarHuella(); return pantallaAcceso('Tu contraseña cambió: ingresá con la nueva y volvé a activar la huella.'); }
+    if (/desactivado|rol asignado/i.test(r.error)) { olvidarHuella(); return pantallaAcceso(r.error); }
+    return mostrarError(tarjeta, r.error);
+  }
+  await iniciarSesion(r.perfil, clave, r.offline, null, true);
+}
+
+// Después de ingresar con contraseña: ofrece usar la huella la próxima vez (una sola vez si dice "Ahora no")
+async function ofrecerHuella(perfil, clave) {
+  if (huellaDe(perfil.usuario) || localStorage.getItem(CLAVE_HUELLA_NO) === perfil.usuario) return;
+  if (!(await huellaDisponible())) return;
+  setTimeout(() => { if (sesion?.id === perfil.id && !hojaAbierta()) hojaHuella(clave); }, 700);
+}
+
+// Hoja para activar la huella. Si no se conoce la contraseña (sesión retomada), la pide.
+function hojaHuella(clave = null) {
+  const perfil = sesion;
+  if (!perfil) return;
+  const hoja = abrirHoja({
+    titulo: 'Entrar con huella',
+    sub: 'La próxima vez, sin escribir la contraseña',
+    cuerpo: `
+      <div class="huella-grande">${ICONOS.huella}</div>
+      <p>Al abrir la app ponés el dedo y listo. Si el celular no tiene lector de huella, usa la cara o el PIN de la pantalla.</p>
+      <ul class="lista-chica">
+        <li>Tu huella no sale del celular: ni la app ni la nube la ven.</li>
+        <li>Cada ${HUELLA_DIAS} días te pide la contraseña otra vez.</li>
+        <li><b>Cualquier huella o PIN guardado en este celular abre la app:</b> activalo solo si el celular es tuyo.</li>
+      </ul>
+      ${clave ? '' : `<label class="campo"><span>Tu contraseña (para confirmar)</span><input name="clave" type="password" maxlength="72" autocomplete="current-password"></label>`}
+      <div class="error-form" hidden></div>`,
+    pie: `<div class="fila-botones"><button class="btn btn-sec" type="button" data-huella-no>Ahora no</button>
+      <button class="btn btn-primario" type="button" data-huella-si>${ICONOS.huella} Usar huella</button></div>`,
+  });
+  const campo = $('input[name=clave]', hoja);
+  const error = (msg) => { const el = $('.error-form', hoja); el.textContent = msg; el.hidden = false; };
+  $('[data-huella-no]', hoja).addEventListener('click', () => { localStorage.setItem(CLAVE_HUELLA_NO, perfil.usuario); cerrarHoja(); });
+  $('[data-huella-si]', hoja).addEventListener('click', async (ev) => {
+    const b = ev.currentTarget;
+    let c = clave;
+    if (!c) {
+      c = campo.value;
+      if (!c) { campo.focus(); return error('Escribí tu contraseña.'); }
+      if (!(await Nube.comprobarClave(perfil.usuario, c, hashClave))) { campo.value = ''; campo.focus(); return error('La contraseña no es correcta.'); }
+    }
+    b.disabled = true;
+    try {
+      await activarHuella(perfil, c);
+      cerrarHoja();
+      toast('Listo: la próxima vez entrás con la huella');
+    } catch (e) {
+      b.disabled = false;
+      if (e.name === 'NotAllowedError' || e.name === 'AbortError') return error('No se completó. Probá de nuevo.');
+      console.warn('Activar huella:', e);
+      error(e.name === 'SinPRF' ? 'Este celular (o su versión de Chrome) no permite guardar la contraseña con la huella de forma segura. Actualizá Chrome y probá de nuevo; mientras tanto, seguí con la contraseña.' : 'No se pudo activar la huella: ' + (e.message || e));
+    }
+  });
+}
+
+async function iniciarSesion(perfil, clave, offline, guardada = null, conHuella = false) {
   sesion = perfil;
   const ganchos = {
     alCambiar: () => {
@@ -295,7 +478,11 @@ async function iniciarSesion(perfil, clave, offline, guardada = null) {
     },
     alEstado: (e) => { estadoNube = e; pintarEstado(); },
     alPerfil: (p) => { sesion = p; pintar(); recordarSesion(true); },
-    alSesionInvalida: (msg) => cerrarSesion(msg),
+    alSesionInvalida: (msg) => {
+      // Usuario desactivado o contraseña cambiada: la huella de ese usuario deja de servir
+      if (/desactivad|contraseña cambió|rol asignado/i.test(msg || '') && huellaGuardada()?.usuario === sesion?.usuario) olvidarHuella();
+      cerrarSesion(msg);
+    },
     alTokens: () => recordarSesion(true),
     alChat: () => {},
   };
@@ -307,6 +494,7 @@ async function iniciarSesion(perfil, clave, offline, guardada = null) {
   toast(guardada ? `Hola de nuevo, ${perfil.nombre.split(' ')[0]}` : `Hola ${perfil.nombre.split(' ')[0]}${offline ? ' · sin señal: lo que cargues se sube después' : ''}`);
   if (r.aviso) toast(r.aviso, 'error');
   recordarSesion(true);
+  if (clave && !conHuella) ofrecerHuella(perfil, clave);
 }
 
 async function cerrarSesion(mensaje) {
@@ -617,6 +805,12 @@ function pintarMas(cont) {
     <section class="tarjeta">
       <h3>Seguridad</h3>
       <p>Si cerrás la app, durante ${SESION_MIN} minutos se vuelve a abrir sin contraseña. Si prestás el celular o lo dejás en algún lado, tocá <b>Salir</b>.</p>
+      ${(() => {
+        const h = huellaDe(sesion.usuario);
+        if (h) return `<div class="aviso aviso-ok">${ICONOS.huella} Entrada con huella <b>activada</b> en este celular (hasta el ${new Date(huellaVence(h)).toLocaleDateString('es-AR')}).</div>
+          <button class="btn btn-sec btn-ancho" data-accion="huella-quitar">Dejar de usar la huella</button>`;
+        return huellaPosible ? `<button class="btn btn-sec btn-ancho" data-accion="huella-activar">${ICONOS.huella} Entrar con huella</button>` : '';
+      })()}
       <button class="btn btn-peligro-sec btn-ancho" data-accion="salir">${ICONOS.salir} Salir</button>
     </section>
     <p class="acceso-pie">Multimundos móvil · versión ${esc(VERSION_MOVIL)}</p>`;
@@ -1003,6 +1197,12 @@ const ACCIONES = {
     await Nube.descartarRechazados();
     toast('Listo: se descartaron');
   },
+  'huella-activar': () => hojaHuella(),
+  'huella-quitar': () => {
+    if (!confirm('¿Dejar de entrar con la huella en este celular? Vas a ingresar con la contraseña.')) return;
+    olvidarHuella(); localStorage.setItem(CLAVE_HUELLA_NO, sesion.usuario);
+    toast('Listo: ya no se usa la huella'); pintar();
+  },
   instalar: async () => { if (!avisoInstalar) return; avisoInstalar.prompt(); await avisoInstalar.userChoice; avisoInstalar = null; pintar(); },
   salir: () => { if (estadoNube.pendientes && !confirm(`Hay ${estadoNube.pendientes} cambio(s) sin subir. Si salís, se suben la próxima vez que ingreses en este celular. ¿Salir igual?`)) return; cerrarSesion(); },
 };
@@ -1052,6 +1252,7 @@ function registrarServiceWorker() {
    ========================================================= */
 (async function arrancar() {
   registrarServiceWorker();
+  huellaDisponible().then((v) => { huellaPosible = v; if (sesion && ui.vista === 'mas' && !hojaAbierta()) pintar(); });
   const guardada = leerSesionGuardada();
   if (guardada) {
     try { await iniciarSesion(guardada.perfil, null, false, guardada); return; }

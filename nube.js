@@ -556,6 +556,12 @@
       return { perfil, offline };
     },
 
+    // Comprueba la contraseña contra la última usada en este equipo (sin tocar la sesión abierta)
+    async comprobarClave(usuario, clave, hash) {
+      const l = ((await Local.leer('usuarios-locales')).datos || {})[usuario];
+      return !!l && (await hash(clave, l.sal)) === l.hash;
+    },
+
     /* ---------- Chat ---------- */
     chat: {
       // Identificador de la conversación privada entre dos usuarios (igual al del servidor)
