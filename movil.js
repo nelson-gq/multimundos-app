@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.2.0';
+const VERSION_MOVIL = '1.2.1';
 // En el APK (Capacitor) la app corre dentro de Android: los enlaces se abren en sus apps y la huella usa la caja fuerte del celular
 const NATIVO = !!window.Capacitor?.isNativePlatform?.();
 const PLUGIN = (n) => window.Capacitor?.Plugins?.[n];
