@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.2.2';
+const VERSION_MOVIL = '1.3.0';
 // En el APK (Capacitor) la app corre dentro de Android: los enlaces se abren en sus apps y la huella usa la caja fuerte del celular
 const NATIVO = !!window.Capacitor?.isNativePlatform?.();
 const PLUGIN = (n) => window.Capacitor?.Plugins?.[n];
@@ -71,6 +71,8 @@ const ICONOS = {
   sync: I('<path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v3.5h3.5M4 13a8 8 0 0 0 14.6 4.5M20 20v-3.5h-3.5"/>'),
   salir: I('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/>'),
   chev: I('<path d="m9 6 6 6-6 6"/>'),
+  camara: I('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'),
+  candado: I('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
   huella: I('<path d="M6.5 6.5A7.5 7.5 0 0 1 19.5 12v1.5M4.5 10a7.6 7.6 0 0 0-.3 2.2V14M12 7.5A4.5 4.5 0 0 1 16.5 12v2.5c0 2-.5 3.8-1.4 5.3M7.5 12a4.5 4.5 0 0 1 2-3.7M7.5 12v2.2c0 2.2-.6 4.1-1.7 5.6M12 11.5v3c0 2.6-.8 4.9-2.2 6.7"/>'),
   tarjetas: I('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/>'),
   editar: I('<path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4"/>'),
@@ -886,7 +888,7 @@ function pintarCobros(cont) {
       const ant = listaCobros({ por, desde: anterior.inicio, hasta: anterior.fin });
       return `
         <button class="tarjeta persona ${u?.activo === false ? 'inactiva' : ''}" data-accion="cobros-de" data-key="${esc(key)}">
-          <div class="persona-cab"><div class="ficha-avatar chico">${esc(iniciales(u ? u.nombre : '?'))}</div>
+          <div class="persona-cab">${avatarDe(u, 'chico')}
             <div><b>${esc(u ? u.nombre : 'Cobros sin registrar')}</b><small>${u ? (u.rol === 'admin' ? 'Admin' : 'Vendedor') + (u.activo === false ? ' · desactivado' : '') : 'Cargados antes de los usuarios'}</small></div>
             ${ICONOS.chev}</div>
           <div class="persona-num">
@@ -958,7 +960,7 @@ function pintarEquipo(cont) {
       const cobros = listaCobros({ por: u.id, desde: sem.inicio, hasta: sem.fin });
       return `
         <button class="tarjeta persona ${u.activo === false ? 'inactiva' : ''}" data-accion="ver-cartera" data-id="${esc(u.id)}">
-          <div class="persona-cab"><div class="ficha-avatar chico">${esc(iniciales(u.nombre))}</div>
+          <div class="persona-cab">${avatarDe(u, 'chico')}
             <div><b>${esc(u.nombre)}</b><small>@${esc(u.usuario)}${u.activo === false ? ' · desactivado' : ''}</small></div>${ICONOS.chev}</div>
           <div class="persona-num tres">
             <div><span>Su semana</span><b>${pesos(sumar(cobros))}</b></div>
@@ -971,7 +973,7 @@ function pintarEquipo(cont) {
       <div class="seccion-titulo"><h3>Usuarios</h3><button class="btn btn-sec btn-chico" data-accion="nuevo-usuario">${ICONOS.agregar} Agregar</button></div>
       ${usuarios.map((u) => `
         <div class="tarjeta usuario ${u.activo === false ? 'inactiva' : ''}">
-          <div class="persona-cab"><div class="ficha-avatar chico">${esc(iniciales(u.nombre))}</div>
+          <div class="persona-cab">${avatarDe(u, 'chico')}
             <div><b>${esc(u.nombre)}${u.id === sesion.id ? ' <span class="sub">(vos)</span>' : ''}</b>
               <small>@${esc(u.usuario)} · ${ROLES[u.rol] || esc(u.rol)} · ${u.activo === false ? '<span class="rojo">desactivado</span>' : 'activo'}</small></div></div>
           <div class="fila-admin">
@@ -979,7 +981,7 @@ function pintarEquipo(cont) {
             ${u.id !== sesion.id ? `<button class="btn ${u.activo === false ? 'btn-sec' : 'btn-peligro-sec'} btn-chico" data-accion="activar-usuario" data-id="${esc(u.id)}">${u.activo === false ? 'Activar' : 'Desactivar'}</button>` : ''}
           </div>
         </div>`).join('')}
-      ${usuarios.filter((u) => u.rol === 'admin' && u.activo !== false).length < 2 ? '<p class="sub">Hay un solo Admin: registrá tu email de recuperación en el programa de la PC ("Mi perfil") o creá un segundo Admin de respaldo.</p>' : ''}` : ''}`;
+      ${usuarios.filter((u) => u.rol === 'admin' && u.activo !== false).length < 2 ? '<p class="sub">Hay un solo Admin: registrá tu email de recuperación en "Mi perfil" (en Más, tocando tu nombre) o creá un segundo Admin de respaldo.</p>' : ''}` : ''}`;
 }
 
 function asignarSinVendedor() {
@@ -1120,6 +1122,161 @@ function eliminarCliente(clienteId) {
 }
 
 /* =========================================================
+   Mi perfil: foto y email para recuperar la contraseña
+   ========================================================= */
+// Foto de perfil o, si no tiene, sus iniciales
+const avatarDe = (u, clase = '') => (u?.foto
+  ? `<div class="ficha-avatar con-foto ${clase}"><img src="${esc(u.foto)}" alt=""></div>`
+  : `<div class="ficha-avatar ${clase}">${esc(u ? iniciales(u.nombre) : '?')}</div>`);
+
+// Recorta la imagen elegida a un cuadrado de 160 px (queda liviana para guardarla en la nube)
+function prepararFoto(archivo) {
+  return new Promise((resolver, rechazar) => {
+    if (!archivo || !/^image\//.test(archivo.type)) return rechazar(new Error('Elegí una imagen (foto JPG o PNG).'));
+    const lector = new FileReader();
+    lector.onerror = () => rechazar(new Error('No se pudo leer la imagen.'));
+    lector.onload = () => {
+      const img = new Image();
+      img.onerror = () => rechazar(new Error('No se pudo abrir la imagen.'));
+      img.onload = () => {
+        const lado = 160, cv = document.createElement('canvas');
+        cv.width = cv.height = lado;
+        const m = Math.min(img.naturalWidth, img.naturalHeight);
+        const g = cv.getContext('2d');
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(img, (img.naturalWidth - m) / 2, (img.naturalHeight - m) / 2, m, m, 0, 0, lado, lado);
+        resolver(cv.toDataURL('image/jpeg', 0.85));
+      };
+      img.src = lector.result;
+    };
+    lector.readAsDataURL(archivo);
+  });
+}
+
+function miPerfil() {
+  const yo = buscarUsuario(sesion.id) || sesion;
+  let foto = yo.foto || null;
+  const fotoAntes = foto;
+  const hoja = abrirHoja({
+    titulo: 'Mi perfil',
+    sub: `@${esc(yo.usuario)} · ${esc(ROLES[yo.rol] || yo.rol)}`,
+    cuerpo: `
+      <div class="perfil-foto">
+        <div id="perfil-vista">${avatarDe({ ...yo, foto }, 'grande')}</div>
+        <input id="perfil-archivo" type="file" accept="image/*" hidden>
+        <div class="fila-botones">
+          <button class="btn btn-sec" type="button" id="perfil-elegir">${ICONOS.camara || ''} ${foto ? 'Cambiar foto' : 'Poner foto'}</button>
+          <button class="btn btn-peligro-sec" type="button" id="perfil-quitar" ${foto ? '' : 'hidden'}>Quitar</button>
+        </div>
+        <small class="sub">Se recorta en cuadrado. La ven los demás usuarios.</small>
+        <div class="error-form" hidden></div>
+      </div>
+      <div class="perfil-email">
+        <h3>${ICONOS.candado || ''} Email para recuperar la contraseña</h3>
+        <div id="perfil-email">Consultando…</div>
+      </div>`,
+    pie: '<button class="btn btn-primario btn-grande btn-ancho" id="perfil-guardar" hidden>Guardar foto</button>',
+  });
+  const vista = () => {
+    $('#perfil-vista', hoja).innerHTML = avatarDe({ ...yo, foto }, 'grande');
+    $('#perfil-quitar', hoja).hidden = !foto;
+    $('#perfil-elegir', hoja).lastChild.textContent = foto ? ' Cambiar foto' : ' Poner foto';
+    $('#perfil-guardar', hoja).hidden = foto === fotoAntes;
+  };
+  const error = (msg) => { const e = $('.error-form', hoja); e.textContent = msg; e.hidden = !msg; };
+  $('#perfil-elegir', hoja).addEventListener('click', () => $('#perfil-archivo', hoja).click());
+  $('#perfil-archivo', hoja).addEventListener('change', async (ev) => {
+    try { foto = await prepararFoto(ev.target.files[0]); error(''); vista(); } catch (e) { error(e.message); }
+    ev.target.value = '';
+  });
+  $('#perfil-quitar', hoja).addEventListener('click', () => { foto = null; vista(); });
+  $('#perfil-guardar', hoja).addEventListener('click', async (ev) => {
+    if (!estadoNube.enLinea) return error('Para cambiar la foto hace falta señal.');
+    ev.target.disabled = true; ev.target.textContent = 'Guardando…';
+    const r = await Nube.cambiarFoto(foto);
+    if (r.error) { ev.target.disabled = false; ev.target.textContent = 'Guardar foto'; return error(r.error); }
+    yo.foto = foto; sesion.foto = foto;
+    recordarSesion(true);
+    cerrarHoja(); toast(foto ? 'Foto de perfil actualizada' : 'Foto de perfil quitada');
+  });
+  seccionEmailPerfil($('#perfil-email', hoja));
+}
+
+// Registrar, cambiar o quitar el email de recuperación (se verifica con un código de 6 números)
+async function seccionEmailPerfil(cont) {
+  if (!cont) return;
+  const error = (msg) => `<div class="error-form">${esc(msg)}</div>`;
+  const estado = async (msg = '') => {
+    cont.innerHTML = '<p class="sub">Consultando…</p>';
+    const actual = await Nube.emailDe(sesion.id);
+    if (!cont.isConnected) return;
+    if (actual === undefined) { cont.innerHTML = '<p class="sub">Hace falta señal para ver o cambiar el email.</p>'; return; }
+    if (actual) {
+      cont.innerHTML = `<div class="aviso aviso-ok">✓ ${esc(actual)}</div>
+        <div class="fila-botones"><button class="btn btn-sec btn-chico" type="button" data-cambiar>Cambiar</button>
+        <button class="btn btn-peligro-sec btn-chico" type="button" data-quitar>Quitar</button></div>${msg}`;
+      $('[data-cambiar]', cont).addEventListener('click', () => pedir());
+      $('[data-quitar]', cont).addEventListener('click', async (ev) => {
+        if (!confirm('Sin email, si te olvidás la contraseña solo el Admin te la puede cambiar. ¿Quitarlo?')) return;
+        ev.target.disabled = true;
+        const r = await Nube.emailQuitar();
+        estado(r.error ? error(r.error) : '');
+      });
+    } else {
+      cont.innerHTML = `<p class="sub">No tenés email registrado: si te olvidás la contraseña, solo el Admin te la puede cambiar.</p>${msg}`;
+      pedir(msg, true);
+    }
+  };
+  const pedir = (msg = '', agregar = false) => {
+    const html = `
+      <label class="campo"><span>Tu email</span><input type="email" inputmode="email" maxlength="120" placeholder="tu.email@gmail.com" autocapitalize="off" autocorrect="off" spellcheck="false" data-email></label>
+      <button class="btn btn-primario btn-ancho" type="button" data-enviar>Mandarme un código</button>`;
+    if (agregar) cont.insertAdjacentHTML('beforeend', html); else cont.innerHTML = html + msg;
+    const input = $('[data-email]', cont);
+    const enviar = $('[data-enviar]', cont);
+    input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); enviar.click(); } });
+    enviar.addEventListener('click', async () => {
+      const email = input.value.trim().toLowerCase();
+      cont.querySelector('.error-form')?.remove();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { input.classList.add('invalido'); cont.insertAdjacentHTML('beforeend', error('El email no parece válido. Revisalo.')); input.focus(); return; }
+      if (!estadoNube.enLinea) { cont.insertAdjacentHTML('beforeend', error('Hace falta señal para registrar el email.')); return; }
+      enviar.disabled = true; enviar.textContent = 'Enviando…';
+      const r = await Nube.emailPedir(email);
+      if (!cont.isConnected) return;
+      if (r.error) { enviar.disabled = false; enviar.textContent = 'Mandarme un código'; cont.insertAdjacentHTML('beforeend', error(r.error)); return; }
+      confirmarCodigo(r.mensaje || `Te mandamos un código de 6 números a ${email}. Puede tardar un minuto; mirá también en Spam.`);
+    });
+  };
+  const confirmarCodigo = (info) => {
+    cont.innerHTML = `
+      <div class="aviso aviso-ok">${esc(info)}</div>
+      <label class="campo"><span>Código de 6 números</span><input inputmode="numeric" autocomplete="one-time-code" maxlength="6" class="codigo-input" data-codigo></label>
+      <div class="fila-botones">
+        <button class="btn btn-primario" type="button" data-confirmar>Confirmar</button>
+        <button class="btn btn-sec" type="button" data-cancelar>Cancelar</button>
+      </div>`;
+    const input = $('[data-codigo]', cont);
+    const boton = $('[data-confirmar]', cont);
+    input.focus();
+    input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); boton.click(); } });
+    $('[data-cancelar]', cont).addEventListener('click', () => estado());
+    boton.addEventListener('click', async () => {
+      const codigo = input.value.replace(/\D/g, '');
+      cont.querySelector('.error-form')?.remove();
+      if (codigo.length !== 6) { input.classList.add('invalido'); input.focus(); return; }
+      boton.disabled = true;
+      const r = await Nube.emailConfirmar(codigo);
+      if (!cont.isConnected) return;
+      boton.disabled = false;
+      if (r.error) { cont.insertAdjacentHTML('beforeend', error(r.error)); input.select(); return; }
+      toast('Email registrado: ya podés recuperar tu contraseña si te la olvidás');
+      estado();
+    });
+  };
+  estado();
+}
+
+/* =========================================================
    Más: usuario, sincronización, instalar, salir
    ========================================================= */
 let avisoInstalar = null;
@@ -1131,9 +1288,11 @@ function pintarMas(cont) {
   const e = estadoNube;
   const rech = Nube.rechazados();
   cont.innerHTML = `
-    <section class="tarjeta perfil">
-      <div class="ficha-avatar">${esc(iniciales(sesion.nombre))}</div>
-      <div><b>${esc(sesion.nombre)}</b><small>@${esc(sesion.usuario)} · ${esc({ admin: 'Admin', vendedor: 'Vendedor', visitante: 'Visitante (solo lectura)' }[sesion.rol] || sesion.rol)}</small></div>
+    <section class="tarjeta perfil" data-accion="mi-perfil" role="button">
+      ${avatarDe(buscarUsuario(sesion.id) || sesion)}
+      <div class="perfil-txt"><b>${esc(sesion.nombre)}</b><small>@${esc(sesion.usuario)} · ${esc({ admin: 'Admin', vendedor: 'Vendedor', visitante: 'Visitante (solo lectura)' }[sesion.rol] || sesion.rol)}</small>
+        <small class="perfil-link">${ICONOS.camara} Foto y email para recuperar la contraseña</small></div>
+      ${ICONOS.chev}
     </section>
     <section class="tarjeta">
       <h3>Conexión</h3>
@@ -1582,6 +1741,7 @@ const ACCIONES = {
   'cerrar-aviso-act': () => $('#aviso-act')?.remove(),
   'buscar-act': () => buscarActualizacion(true),
   'bajar-apk': () => abrirAfuera(ACT_URL + 'Multimundos.apk'),
+  'mi-perfil': () => miPerfil(),
   'editar-cliente': (d) => formCliente(d.cliente),
   'editar-venta': (d) => formVenta(null, d.venta),
   'eliminar-cliente': (d) => eliminarCliente(d.cliente),

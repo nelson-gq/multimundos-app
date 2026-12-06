@@ -282,3 +282,21 @@ a { color: inherit; }
   background: var(--primary-ink); color: #fff; border-radius: 14px; padding: 10px 10px 10px 14px; box-shadow: 0 8px 24px rgba(0,0,0,.25); font-size: 14px; }
 .aviso-act span { flex: 1; }
 .aviso-act .icono-btn { color: #fff; background: transparent; box-shadow: none; }
+
+/* ---------- Mi perfil ---------- */
+.ficha-avatar.con-foto { background: var(--gray-soft); overflow: hidden; }
+.ficha-avatar.con-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ficha-avatar.grande { width: 120px; height: 120px; font-size: 40px; }
+.perfil { cursor: pointer; }
+.perfil .perfil-txt { flex: 1; min-width: 0; }
+.perfil > svg { flex: none; width: 20px; height: 20px; color: var(--muted); }
+.perfil .perfil-link { display: flex; align-items: center; gap: 5px; margin-top: 4px; color: var(--primary-ink); font-weight: 600; font-size: 13px; }
+.perfil .perfil-link svg { width: 16px; height: 16px; flex: none; }
+.perfil-foto { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; padding-bottom: 16px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+.perfil-foto .fila-botones { justify-content: center; }
+.perfil-email h3 { display: flex; align-items: center; gap: 8px; font-size: 16px; margin: 0 0 8px; }
+.perfil-email h3 svg { width: 20px; height: 20px; }
+.perfil-email .campo { margin-top: 8px; }
+.perfil-email .fila-botones { margin-top: 10px; }
+.codigo-input { letter-spacing: 6px; font-size: 22px; text-align: center; }
+.perfil-foto .btn { white-space: nowrap; }
