@@ -60,7 +60,7 @@ a { color: inherit; }
 @keyframes latir { 50% { opacity: .35; } }
 
 .contenido { padding: 14px 14px calc(96px + var(--abajo)); max-width: 720px; margin: 0 auto; }
-.barra { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: grid; grid-template-columns: repeat(4, 1fr);
+.barra { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
   background: var(--surface); border-top: 1px solid var(--line); padding-bottom: var(--abajo); box-shadow: 0 -4px 16px rgba(23,26,53,.05); }
 .barra-btn { position: relative; border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 2px;
   padding: 9px 4px 8px; color: var(--muted); font-size: 12px; font-weight: 600; min-height: 60px; }
@@ -252,3 +252,33 @@ a { color: inherit; }
 .fila-botones { display: grid; grid-template-columns: 1fr 1.6fr; gap: 10px; }
 .aviso svg { width: 18px; height: 18px; vertical-align: -4px; }
 [hidden] { display: none !important; }
+
+/* ---------- Admin: cobros por vendedor, equipo y correcciones ---------- */
+.persona { display: block; width: 100%; text-align: left; border: 0; font: inherit; color: inherit; padding: 14px; }
+.persona-cab { display: flex; align-items: center; gap: 12px; }
+.persona-cab > div:nth-child(2) { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.persona-cab b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.persona-cab small { color: var(--muted); font-size: 13px; }
+.persona-cab > svg { flex: none; width: 20px; height: 20px; color: var(--muted); }
+.ficha-avatar.chico { width: 42px; height: 42px; font-size: 15px; }
+.persona-num { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.persona-num.tres { grid-template-columns: repeat(3, 1fr); }
+.persona-num > div { background: var(--surface-2); border-radius: 11px; padding: 8px 10px; display: flex; flex-direction: column; min-width: 0; }
+.persona-num span { color: var(--muted); font-size: 12px; }
+.persona-num b { font-size: 15.5px; white-space: nowrap; }
+.persona-num small { color: var(--muted); font-size: 11.5px; }
+.tarjeta.inactiva { opacity: .6; }
+.tarjeta.usuario { padding: 14px; }
+.fila-admin { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.semana-det { background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); margin-bottom: 10px; padding: 4px 10px; }
+.semana-det > summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 2px; cursor: pointer; list-style: none; }
+.semana-det > summary::-webkit-details-marker { display: none; }
+.semana-det > summary div { display: flex; flex-direction: column; }
+.semana-det > summary small { color: var(--muted); font-size: 12.5px; }
+.semana-det .cobro { box-shadow: none; background: var(--surface-2); }
+.pago { align-items: center; }
+.pago .anular { flex: none; border: 1px solid var(--danger); color: var(--danger); background: none; border-radius: 8px; padding: 3px 8px; font-size: 12.5px; font-weight: 600; }
+.aviso-act { position: fixed; left: 10px; right: 10px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 40; display: flex; align-items: center; gap: 8px;
+  background: var(--primary-ink); color: #fff; border-radius: 14px; padding: 10px 10px 10px 14px; box-shadow: 0 8px 24px rgba(0,0,0,.25); font-size: 14px; }
+.aviso-act span { flex: 1; }
+.aviso-act .icono-btn { color: #fff; }
