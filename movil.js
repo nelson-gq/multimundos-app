@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.2.1';
+const VERSION_MOVIL = '1.2.2';
 // En el APK (Capacitor) la app corre dentro de Android: los enlaces se abren en sus apps y la huella usa la caja fuerte del celular
 const NATIVO = !!window.Capacitor?.isNativePlatform?.();
 const PLUGIN = (n) => window.Capacitor?.Plugins?.[n];
@@ -1711,10 +1711,10 @@ async function buscarActualizacion(manual = false) {
     }
     const { uri } = await FS.getUri({ path: carpeta, directory: 'DATA' });
     const ruta = decodeURIComponent(uri.replace(/^file:\/\//, ''));
-    await WV.persistServerBasePath({ path: ruta }).catch(() => {});
-    // La versión anterior queda guardada hasta que la nueva arranque bien
+    // Queda pendiente: se aplica al abrir la app (o con "Actualizar ahora").
+    // La versión actual sigue guardada hasta que la nueva arranque bien.
     act.lista = info.version; act.ruta = ruta;
-    localStorage.setItem('mm-act-pendiente', info.version);
+    localStorage.setItem('mm-act-pendiente', JSON.stringify({ version: info.version, ruta, intentos: 0 }));
     avisoActualizacion();
   } catch (e) {
     act.error = e.message || String(e);
@@ -1741,15 +1741,28 @@ async function aplicarActualizacion() {
   await guardar();
   await PLUGIN('WebView').setServerBasePath({ path: act.ruta });
 }
+const actPendiente = () => { try { return JSON.parse(localStorage.getItem('mm-act-pendiente')) || null; } catch { return null; } };
+
+// Al abrir la app: si hay una versión nueva descargada, pasar a ella (2 intentos como máximo)
+async function aplicarPendiente() {
+  const p = actPendiente(), WV = PLUGIN('WebView');
+  if (!NATIVO || !WV || !p) return false;
+  if (compararVersion(p.version, VERSION_MOVIL) <= 0 || p.intentos >= 2) { localStorage.removeItem('mm-act-pendiente'); return false; }
+  p.intentos++; localStorage.setItem('mm-act-pendiente', JSON.stringify(p));
+  try { await WV.setServerBasePath({ path: p.ruta }); return true; } catch { return false; }
+}
 
 // Al arrancar una versión nueva: confirmar que anda y borrar las versiones viejas
 async function limpiarVersiones() {
   const FS = PLUGIN('Filesystem');
   if (!NATIVO || !FS) return;
-  if (localStorage.getItem('mm-act-pendiente') === VERSION_MOVIL) localStorage.removeItem('mm-act-pendiente');
+  const p = actPendiente();
+  if (p && compararVersion(p.version, VERSION_MOVIL) <= 0) localStorage.removeItem('mm-act-pendiente');
+  // Esta versión arrancó bien: queda como la versión de la app (también al cerrarla y abrirla)
+  await PLUGIN('WebView')?.persistServerBasePath().catch(() => {});
   try {
     const { files } = await FS.readdir({ path: 'web', directory: 'DATA' });
-    const pendiente = localStorage.getItem('mm-act-pendiente');
+    const pendiente = actPendiente()?.version;
     for (const f of files) {
       const n = f.name || f;
       if (n !== VERSION_MOVIL && n !== pendiente) await FS.rmdir({ path: 'web/' + n, directory: 'DATA', recursive: true }).catch(() => {});
@@ -1763,6 +1776,7 @@ async function limpiarVersiones() {
 (async function arrancar() {
   registrarServiceWorker();
   if (NATIVO) {
+    if (await aplicarPendiente()) return;
     limpiarVersiones();
     setTimeout(() => buscarActualizacion(), 5000);
     PLUGIN('App')?.addListener('resume', () => buscarActualizacion());
