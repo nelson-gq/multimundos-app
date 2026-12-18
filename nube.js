@@ -141,19 +141,36 @@
     if (!lista.length) return;
     const esAdmin = rol === 'admin';
     let cambio = false;
+    // Si la nube rechazó algo por la columna "adelanto" (todavía no creada), se reintenta todo lo rechazado:
+    // la venta ahora se sube sin el adelanto y sus cobros/avisos ya pueden seguir.
+    if (Object.values(ctx.sync.rechazados).some((x) => /adelanto/i.test(x.error || ''))) { ctx.sync.rechazados = {}; cambio = true; }
     for (const tabla of ORDEN) {
       const altas = lista.filter((x) => x.tabla === tabla && !x.borrar);
       for (let i = 0; i < altas.length; i += 200) {
         const grupo = altas.slice(i, i + 200);
-        const consulta = (filas) => sb.from(tabla).upsert(filas.map((x) => x.fila), { onConflict: 'id', ignoreDuplicates: !esAdmin });
+        const consulta = async (filas) => {
+          const subirFilas = (fs) => sb.from(tabla).upsert(fs, { onConflict: 'id', ignoreDuplicates: !esAdmin });
+          let r = await subirFilas(filas.map((x) => x.fila));
+          // Base sin la columna "adelanto" (falta correr supabase/adelanto-0.4.0.sql): se sube la venta sin ese dato
+          if (r.error && tabla === 'ventas' && /adelanto/i.test(r.error.message || '')) {
+            r = await subirFilas(filas.map((x) => { const { adelanto, ...resto } = x.fila; return resto; }));
+            if (!r.error) {
+              filas.forEach((x) => { if (x.fila.adelanto !== undefined) x.parcial = true; });
+              if (filas.some((x) => x.parcial)) ultimoError = 'Falta correr el SQL del adelanto en Supabase: el adelanto de algunas ventas todavía no se sube a la nube.';
+            }
+          }
+          return r;
+        };
+        // Lo subido sin adelanto queda como pendiente (se vuelve a intentar cuando exista la columna)
+        const sello = (x) => { if (!x.parcial) return x.sello; const { adelanto, ...resto } = x.fila; return JSON.stringify(resto); };
         const { error } = await consulta(grupo);
-        if (!error) { grupo.forEach((x) => { ctx.sync.base[x.k] = x.sello; delete ctx.sync.rechazados[x.k]; }); cambio = true; continue; }
+        if (!error) { grupo.forEach((x) => { ctx.sync.base[x.k] = sello(x); delete ctx.sync.rechazados[x.k]; }); cambio = true; continue; }
         if (esErrorDeRed(error)) throw error;
         if (faltaTabla(error)) break; // queda pendiente hasta que exista la tabla
         // Algo del grupo no fue aceptado: se prueba de a una para aislar el problema
         for (const x of grupo) {
           const r = await consulta([x]);
-          if (!r.error) { ctx.sync.base[x.k] = x.sello; delete ctx.sync.rechazados[x.k]; }
+          if (!r.error) { ctx.sync.base[x.k] = sello(x); delete ctx.sync.rechazados[x.k]; }
           else if (esErrorDeRed(r.error)) throw r.error;
           else ctx.sync.rechazados[x.k] = { sello: x.sello, error: r.error.message, tabla, fila: x.fila, cuando: new Date().toISOString() };
           cambio = true;

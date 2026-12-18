@@ -4,7 +4,7 @@
 const Guia = (() => {
   const NOVEDADES = [
     {
-      version: '1.5.0',
+      version: '1.5.1',
       resumen: 'Recibo con sello PAGADO, tema oscuro, adelanto y más',
       items: [
         { icono: '🧾', titulo: 'Recibo del cobro', texto: 'Cada cobro genera un recibo tipo ticket con el sello PAGADO, el detalle, el total y las cuotas pendientes. Lo mandás por WhatsApp con "Compartir".' },
