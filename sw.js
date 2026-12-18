@@ -1,10 +1,12 @@
 // Multimundos móvil - service worker: guarda los archivos de la app para que abra sin señal.
 // Los datos NO pasan por acá (van directo a la nube y a IndexedDB).
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const CACHE = 'multimundos-' + VERSION;
 const ARCHIVOS = [
   './', 'index.html', 'movil.css', 'movil.js', 'almacen.js', 'manifest.webmanifest',
   'vendor/supabase.js', 'config.js', 'logica.js', 'nube.js', 'whatsapp.js',
+  'tema.js', 'logo-datos.js', 'recibo-dibujo.js', 'recibo-movil.js', 'guia-movil.js',
+  'img/logo-claro.png',
   'img/logo.png', 'img/globo.png', 'img/icono-192.png', 'img/icono-512.png', 'img/icono-mascara-512.png',
 ];
 

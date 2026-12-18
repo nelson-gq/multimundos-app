@@ -813,6 +813,21 @@
       return { ok: true };
     },
 
+    // Elimina un usuario (solo Admin, requiere internet). modo: 'reasignar' | 'borrar'
+    async eliminarUsuario(id, modo, destino) {
+      const { data, error } = await sb.rpc('eliminar_usuario', { p_id: id, p_modo: modo, p_destino: destino || null });
+      if (error) {
+        if (esErrorDeRed(error)) return { error: 'Se necesita conexión a internet para esto.' };
+        if (error.code === 'PGRST202' || /Could not find the function|eliminar_usuario/i.test(error.message) && /schema cache|find the function/i.test(error.message))
+          return { error: 'Falta un paso en Supabase: correr una vez el archivo supabase/eliminar-usuarios-0.4.3.sql (SQL Editor).' };
+        return { error: error.message };
+      }
+      // Se quita de esta copia y se vuelve a bajar lo que quedó en la nube
+      if (ctx) { ctx.sync.ultimaSync = {}; await persistir(); }
+      await sincronizar({ depurarTambien: true });
+      return { ok: true, ...(data || {}) };
+    },
+
     // Configuración general compartida (solo Admin, requiere internet)
     async guardarConfig(clave, valor) {
       const { error } = await sb.from('configuracion').upsert({ clave, valor }, { onConflict: 'clave' });

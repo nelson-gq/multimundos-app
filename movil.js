@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.4.0';
+const VERSION_MOVIL = '1.5.0';
 // En el APK (Capacitor) la app corre dentro de Android: los enlaces se abren en sus apps y la huella usa la caja fuerte del celular
 const NATIVO = !!window.Capacitor?.isNativePlatform?.();
 const PLUGIN = (n) => window.Capacitor?.Plugins?.[n];
@@ -310,6 +310,12 @@ function listaCobros({ por, desde, hasta }) {
       if (hasta && p.fecha > hasta) continue;
       out.push({ p, v, c: buscarCliente(v.clienteId) });
     }
+    // El adelanto cuenta como cobrado el día de la venta (no reduce las cuotas)
+    const ad = Number(v.adelanto) || 0;
+    const quien = v.cargadoPor || null;
+    if (ad > 0 && !(por !== undefined && quien !== por) && !(desde && v.fecha < desde) && !(hasta && v.fecha > hasta)) {
+      out.push({ p: { id: 'adelanto-' + v.id, fecha: v.fecha, monto: ad, creado: v.creado, cobradoPor: quien, adelanto: true }, v, c: buscarCliente(v.clienteId) });
+    }
   }
   return out.sort((a, b) => b.p.fecha.localeCompare(a.p.fecha) || (b.p.creado || '').localeCompare(a.p.creado || ''));
 }
@@ -575,6 +581,7 @@ async function iniciarSesion(perfil, clave, offline, guardada = null, conHuella 
   if (r.aviso) toast(r.aviso, 'error');
   recordarSesion(true);
   if (clave && !conHuella) ofrecerHuella(perfil, clave);
+  setTimeout(() => Guia.alIngresar(), 1200);
 }
 
 async function cerrarSesion(mensaje) {
@@ -654,17 +661,41 @@ function pintarCartera(cont) {
   pintarListaClientes();
 }
 
+/* Búsqueda por relevancia (igual que en Windows): NT exacto primero, luego NT que empiezan igual, nombre, dirección,
+   teléfono (4 números o más) y artículo. Acepta "12", "nt 12", "nt12", "N° 12" o "#12". */
+function puntajeBusqueda(q) {
+  const t = normalizar(q);
+  if (!t) return () => 1;
+  const sinPrefijo = t.replace(/^(nt|n°|nº|nro\.?|numero|n\.?|#)\s*/, '');
+  const num = /^\d+$/.test(sinPrefijo) ? sinPrefijo : null;
+  const digitos = t.replace(/\D/g, '');
+  const palabras = t.split(/\s+/).filter(Boolean);
+  return (c) => {
+    const nt = normalizar(c.nt), nombre = normalizar(c.nombre), dir = normalizar(c.direccion);
+    const arts = normalizar(ventasDe(c.id).map((v) => v.articulo).join(' '));
+    if (num && nt === num) return 100;
+    if (nt && nt === t) return 100;
+    if (num && nt.startsWith(num)) return 80;
+    if (nombre.startsWith(t)) return 70;
+    if (nombre.split(/\s+/).some((p) => p.startsWith(t))) return 60;
+    if (nombre.includes(t)) return 50;
+    if (dir.includes(t)) return 40;
+    if (digitos.length >= 4 && String(c.telefono || '').replace(/\D/g, '').includes(digitos)) return 30;
+    if (arts.includes(t)) return 25;
+    if (palabras.length > 1 && palabras.every((p) => nombre.includes(p) || dir.includes(p) || arts.includes(p) || nt === p)) return 20;
+    return 0;
+  };
+}
+
 function pintarListaClientes() {
   const q = normalizar(ui.busqueda);
   let filas = clientesVisibles().filter((c) => !ui.carteraDe || c.vendedorId === ui.carteraDe).map((c) => ({ c, r: resumenCliente(c) }));
-  if (q) {
-    filas = filas.filter(({ c }) => normalizar(c.nombre).includes(q) || String(c.nt) === q || normalizar(c.direccion).includes(q)
-      || String(c.telefono || '').replace(/\D/g, '').includes(q.replace(/\D/g, '') || '#'));
-  }
+  const puntaje = puntajeBusqueda(q);
+  if (q) filas = filas.map((x) => ({ ...x, p: puntaje(x.c) })).filter((x) => x.p > 0);
   if (ui.filtro === 'moroso') filas = filas.filter((x) => x.r.estado === 'moroso');
   else if (ui.filtro === 'pronto') filas = filas.filter((x) => x.r.estado === 'proxima' || x.r.estado === 'vencida');
   else if (ui.filtro === 'aldia') filas = filas.filter((x) => x.r.estado === 'aldia');
-  filas.sort((a, b) => (ORDEN_ESTADO[a.r.estado] - ORDEN_ESTADO[b.r.estado]) || (ntNum(a.c.nt) - ntNum(b.c.nt)));
+  filas.sort((a, b) => (q && b.p !== a.p ? b.p - a.p : 0) || (ORDEN_ESTADO[a.r.estado] - ORDEN_ESTADO[b.r.estado]) || (ntNum(a.c.nt) - ntNum(b.c.nt)));
   const total = filas.length;
   const lista = $('#lista-clientes');
   if (!total) {
@@ -756,6 +787,7 @@ function tarjetaVenta(v, e) {
         <div><span>Pagas</span><b>${e.cuotasPagadas}/${v.cuotas}</b></div>
         <div><span>Saldo</span><b>${pesos(e.saldo)}</b></div>
       </div>
+      ${Number(v.adelanto) > 0 ? `<div class="sub">Adelanto al comprar: <b>${pesos(v.adelanto)}</b></div>` : ''}
       <div class="progreso"><i style="width:${pct}%"></i></div>
       ${aviso}
       ${e.estado !== 'cancelada' && puedeCargar() ? `
@@ -769,7 +801,7 @@ function tarjetaVenta(v, e) {
       ${pagos.length ? `
         <details class="pagos" ${esAdmin() ? 'data-admin' : ''}>
           <summary>Cobros (${pagos.length}) · último ${fecha(pagos[0].fecha)}</summary>
-          ${pagos.slice(0, 30).map((p) => `<div class="pago"><span>${fecha(p.fecha)}${p.creado ? ` · ${hora(p.creado)}` : ''}</span><span class="sub">${(p.cobradoPor ? esc(nombreUsuario(p.cobradoPor).split(' ')[0]) : '')}</span><b>${pesos(p.monto)}</b>${esAdmin() ? `<button class="anular" data-accion="anular-pago" data-venta="${esc(v.id)}" data-pago="${esc(p.id)}" aria-label="Anular cobro">Anular</button>` : ''}</div>`).join('')}
+          ${pagos.slice(0, 30).map((p) => `<div class="pago"><span>${fecha(p.fecha)}${p.creado ? ` · ${hora(p.creado)}` : ''}</span><span class="sub">${(p.cobradoPor ? esc(nombreUsuario(p.cobradoPor).split(' ')[0]) : '')}</span><b>${pesos(p.monto)}</b>${puedeCargar() ? `<button class="anular" data-accion="recibo" data-venta="${esc(v.id)}" data-pago="${esc(p.id)}" aria-label="Ver recibo">Recibo</button>` : ''}${esAdmin() ? `<button class="anular" data-accion="anular-pago" data-venta="${esc(v.id)}" data-pago="${esc(p.id)}" aria-label="Anular cobro">Anular</button>` : ''}</div>`).join('')}
         </details>` : ''}
     </article>`;
 }
@@ -978,7 +1010,8 @@ function pintarEquipo(cont) {
               <small>@${esc(u.usuario)} · ${ROLES[u.rol] || esc(u.rol)} · ${u.activo === false ? '<span class="rojo">desactivado</span>' : 'activo'}</small></div></div>
           <div class="fila-admin">
             <button class="btn btn-sec btn-chico" data-accion="editar-usuario" data-id="${esc(u.id)}">${ICONOS.editar} Editar / contraseña</button>
-            ${u.id !== sesion.id ? `<button class="btn ${u.activo === false ? 'btn-sec' : 'btn-peligro-sec'} btn-chico" data-accion="activar-usuario" data-id="${esc(u.id)}">${u.activo === false ? 'Activar' : 'Desactivar'}</button>` : ''}
+            ${u.id !== sesion.id ? `<button class="btn ${u.activo === false ? 'btn-sec' : 'btn-peligro-sec'} btn-chico" data-accion="activar-usuario" data-id="${esc(u.id)}">${u.activo === false ? 'Activar' : 'Desactivar'}</button>
+            <button class="btn btn-peligro-sec btn-chico" data-accion="eliminar-usuario" data-id="${esc(u.id)}">Eliminar</button>` : ''}
           </div>
         </div>`).join('')}
       ${usuarios.filter((u) => u.rol === 'admin' && u.activo !== false).length < 2 ? '<p class="sub">Hay un solo Admin: registrá tu email de recuperación en "Mi perfil" (en Más, tocando tu nombre) o creá un segundo Admin de respaldo.</p>' : ''}` : ''}`;
@@ -1075,6 +1108,45 @@ function formUsuario(id) {
       toast(`${ROLES[rol]} ${nombre} creado. Ya puede ingresar como @${usuario}`);
     }
     cerrarHoja(); guardar(); Nube.sincronizar();
+  });
+}
+
+// Eliminar un usuario: se elige qué pasa con lo que cargó y se confirma escribiendo ELIMINAR
+function formEliminarUsuario(id) {
+  const u = buscarUsuario(id);
+  if (!esAdmin() || !u || u.id === sesion.id) return;
+  if (u.rol === 'admin' && datos.usuarios.filter((x) => x.rol === 'admin' && x.activo !== false && x.id !== u.id).length < 1)
+    return toast('Tiene que quedar al menos un Admin activo', 'error');
+  if (!estadoNube.enLinea) return toast('Para eliminar usuarios hace falta señal', 'error');
+  const cli = datos.clientes.filter((c) => c.vendedorId === u.id || c.cargadoPor === u.id);
+  const ids = new Set(cli.map((c) => c.id));
+  const ventas = datos.ventas.filter((v) => ids.has(v.clienteId) || v.cargadoPor === u.id);
+  const cobros = ventas.reduce((s, v) => s + (v.pagos || []).length, 0);
+  const destinos = datos.usuarios.filter((x) => x.id !== u.id && x.activo !== false && (x.rol === 'vendedor' || x.rol === 'admin'))
+    .sort((p, q) => (p.rol === q.rol ? normalizar(p.nombre).localeCompare(normalizar(q.nombre)) : p.rol === 'vendedor' ? -1 : 1));
+  const hayDatos = cli.length || ventas.length;
+  const hoja = abrirHoja({
+    titulo: 'Eliminar usuario', sub: `${esc(u.nombre)} · @${esc(u.usuario)}`,
+    cuerpo: `<form id="f-eliminar" class="form" autocomplete="off" novalidate>
+      <p>Tiene <b>${cli.length}</b> cliente(s), <b>${ventas.length}</b> venta(s) y <b>${cobros}</b> cobro(s). <b>No se puede deshacer.</b></p>
+      ${hayDatos ? `
+      <label class="check"><input type="radio" name="modo" value="reasignar" ${destinos.length ? 'checked' : 'disabled'}> Pasar sus clientes a otro vendedor</label>
+      <label class="campo"><select name="destino" ${destinos.length ? '' : 'disabled'}>${destinos.map((x) => `<option value="${esc(x.id)}">${esc(x.nombre)}${x.rol === 'admin' ? ' (Admin)' : ''}</option>`).join('')}</select></label>
+      <label class="check"><input type="radio" name="modo" value="borrar" ${destinos.length ? '' : 'checked'}> <b>Borrar también todo lo que cargó</b> (para limpiar pruebas)</label>` : '<p class="sub">No tiene datos: solo se elimina el acceso.</p>'}
+      <label class="campo"><span>Para confirmar escribí ELIMINAR</span><input name="ok" autocomplete="off" autocapitalize="characters"></label>
+      <div class="error-form" hidden></div></form>`,
+    pie: `<button class="btn btn-peligro btn-grande btn-ancho" type="submit" form="f-eliminar">Eliminar usuario</button>`,
+  });
+  const form = $('#f-eliminar', hoja);
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (form.elements.ok.value.trim().toUpperCase() !== 'ELIMINAR') return mostrarError(form, 'Escribí ELIMINAR para confirmar.', 'ok');
+    const modo = hayDatos ? (form.elements.modo.value || 'borrar') : 'borrar';
+    const r = await Nube.eliminarUsuario(u.id, modo, modo === 'reasignar' ? form.elements.destino.value : null);
+    if (r.error) return mostrarError(form, r.error);
+    datos.usuarios = datos.usuarios.filter((x) => x.id !== u.id);
+    cerrarHoja(); guardar(); pintar();
+    toast('Usuario eliminado');
   });
 }
 
@@ -1312,6 +1384,14 @@ function pintarMas(cont) {
           : '<p>En Chrome: tocá el menú <b>⋮</b> y elegí <b>Instalar aplicación</b> (o <b>Agregar a la pantalla principal</b>). En iPhone: botón <b>Compartir</b> → <b>Agregar a inicio</b>.</p>'}
       </section>` : ''}
     <section class="tarjeta">
+      <h3>Apariencia</h3>
+      <div class="fila-botones">${[['auto', 'Automática'], ['claro', 'Clara'], ['oscuro', 'Oscura']].map(([k, t]) => `<button class="btn ${Tema.leer() === k ? 'btn-primario' : 'btn-sec'} btn-chico" data-accion="tema" data-valor="${k}">${t}</button>`).join('')}</div>
+    </section>
+    <section class="tarjeta">
+      <h3>Ayuda</h3>
+      <div class="fila-botones"><button class="btn btn-sec btn-chico" data-accion="ver-tutorial">Ver tutorial</button><button class="btn btn-sec btn-chico" data-accion="ver-novedades">Novedades</button></div>
+    </section>
+    <section class="tarjeta">
       <h3>Seguridad</h3>
       <p>Si cerrás la app, durante ${SESION_MIN} minutos se vuelve a abrir sin contraseña. Si prestás el celular o lo dejás en algún lado, tocá <b>Salir</b>.</p>
       ${(() => {
@@ -1419,7 +1499,7 @@ function formCobro(ventaId) {
         </div>
         <label class="campo"><span>Monto que cobrás</span><div class="prefijo"><i>$</i><input name="monto" inputmode="decimal" value="${Math.min(v.monto, e.saldo)}"></div></label>
         <div class="resumen-box" id="resumen-cobro"></div>
-        ${tieneWA ? `<label class="check"><input type="checkbox" name="comprobante" ${localStorage.getItem('mmpc-wa-comprobante') === '0' ? '' : 'checked'}> Mandar comprobante por WhatsApp</label>` : ''}
+        <label class="check"><input type="checkbox" name="comprobante" ${localStorage.getItem('mmpc-wa-comprobante') === '0' ? '' : 'checked'}> Armar el recibo del cobro (para mandarlo por WhatsApp)</label>
         <div class="error-form" hidden></div>
       </form>`,
     pie: `<button class="btn btn-cobrar btn-grande btn-ancho" type="submit" form="f-cobro">${ICONOS.pesos} Registrar cobro</button>`,
@@ -1462,7 +1542,7 @@ function formCobro(ventaId) {
     const sem = MM.semana(hoy);
     const miSemana = sumar(listaCobros({ por: sesion.id, desde: sem.inicio, hasta: sem.fin }));
     toast(`Cobro de ${pesos(m)} registrado${n.estado === 'cancelada' ? ` · ¡${v.articulo} quedó pagado!` : ''} · mi semana: ${pesos(miSemana)}`);
-    if (comprobante) setTimeout(() => formWhatsApp({ ventaId: v.id, tipo: 'cobro', pago }), 250);
+    if (comprobante) setTimeout(() => abrirRecibo({ ventaId: v.id, pagoId: pago.id }), 250);
   });
 }
 
@@ -1659,6 +1739,8 @@ function formVenta(clienteId, ventaId) {
           <label class="campo"><span>Cuotas *</span><input name="cuotas" inputmode="numeric" maxlength="3" value="${esc(v?.cuotas ?? '')}"></label>
           <label class="campo"><span>Monto de cuota *</span><div class="prefijo"><i>$</i><input name="monto" inputmode="decimal" maxlength="12" value="${esc(v?.monto ?? '')}"></div></label>
         </div>
+        <label class="campo"><span>Adelanto (opcional)</span><div class="prefijo"><i>$</i><input name="adelanto" inputmode="decimal" maxlength="12" placeholder="0" value="${esc(v?.adelanto || '')}"></div>
+          <small class="sub">Lo que deja al comprar. Se suma a lo cobrado ese día y no descuenta cuotas.</small></label>
         <div class="resumen-box" id="resumen-venta"></div>
         <div class="error-form" hidden></div>
       </form>`,
@@ -1670,6 +1752,7 @@ function formVenta(clienteId, ventaId) {
     articulo: f.articulo.value.trim(), fecha: f.fecha.value,
     plan: $('input[name=plan]:checked', form)?.value || 'S',
     cuotas: parseInt(f.cuotas.value, 10), monto: numero(f.monto.value),
+    adelanto: f.adelanto.value.trim() ? numero(f.adelanto.value) : 0,
   });
   const actualizar = () => {
     const x = leer();
@@ -1680,7 +1763,7 @@ function formVenta(clienteId, ventaId) {
     box.innerHTML = `Total: <b>${pesos(total)}</b> en ${x.cuotas} cuota${x.cuotas === 1 ? '' : 's'} de <b>${pesos(x.monto)}</b>
       <br>Primera cuota: <b>${fechaDia(MM.vencimiento(prueba, 1))}</b> · última: <b>${fecha(MM.vencimiento(prueba, x.cuotas))}</b>`;
   };
-  ['cuotas', 'monto', 'fecha'].forEach((n) => f[n].addEventListener('input', actualizar));
+  ['cuotas', 'monto', 'fecha', 'adelanto'].forEach((n) => f[n].addEventListener('input', actualizar));
   $$('input[name=plan]', form).forEach((r) => r.addEventListener('change', actualizar));
   actualizar();
   form.addEventListener('submit', (ev) => {
@@ -1692,22 +1775,24 @@ function formVenta(clienteId, ventaId) {
     if (x.fecha < min) return mostrarError(form, esAdmin() ? 'La fecha tiene más de 3 años: revisá el año.' : `Solo podés cargar ventas de los últimos ${DIAS_ATRAS_VENDEDOR} días.`, 'fecha');
     if (!(x.cuotas >= 1 && x.cuotas <= 520)) return mostrarError(form, 'La cantidad de cuotas tiene que ser entre 1 y 520.', 'cuotas');
     if (!(x.monto > 0)) return mostrarError(form, 'Ingresá el monto de cada cuota.', 'monto');
+    if (isNaN(x.adelanto) || x.adelanto < 0) return mostrarError(form, 'El adelanto tiene que ser un monto (o dejalo vacío).', 'adelanto');
+    const adelanto = Math.round(x.adelanto * 100) / 100;
     const total = Math.round(x.cuotas * x.monto * 100) / 100;
     if (v) {
       // Igual que en la PC: se respeta lo que ya se había abonado antes de cargar la venta
       const abonadoAntes = v.saldoInicial != null ? Math.max(0, Math.round((Number(v.monto) * Number(v.cuotas) - Number(v.saldoInicial)) * 100) / 100) : 0;
-      Object.assign(v, { articulo: x.articulo, fecha: x.fecha, plan: x.plan, cuotas: x.cuotas, monto: x.monto, saldoInicial: Math.max(0, total - abonadoAntes) });
+      Object.assign(v, { articulo: x.articulo, fecha: x.fecha, plan: x.plan, cuotas: x.cuotas, monto: x.monto, adelanto, saldoInicial: Math.max(0, total - abonadoAntes) });
       cerrarHoja();
       guardar();
       toast('Venta actualizada');
       return;
     }
     const id = uid();
-    datos.ventas.push({ id, clienteId: c.id, articulo: x.articulo, fecha: x.fecha, plan: x.plan, cuotas: x.cuotas, monto: x.monto,
+    datos.ventas.push({ id, clienteId: c.id, articulo: x.articulo, fecha: x.fecha, plan: x.plan, cuotas: x.cuotas, monto: x.monto, adelanto,
       saldoInicial: total, pagos: [], creado: new Date().toISOString(), cargadoPor: sesion.id });
     cerrarHoja();
     guardar();
-    toast(`Venta cargada: ${x.articulo}`);
+    toast(`Venta cargada: ${x.articulo}${adelanto ? ` · adelanto de ${pesos(adelanto)} sumado a la semana` : ''}`);
     if (configWA().ofrecerAlCargar && WA.telefonoWhatsApp(c.telefono)) setTimeout(() => formWhatsApp({ ventaId: id, tipo: 'venta' }), 250);
   });
 }
@@ -1755,6 +1840,11 @@ const ACCIONES = {
   'nuevo-usuario': () => formUsuario(),
   'editar-usuario': (d) => formUsuario(d.id),
   'activar-usuario': (d) => activarUsuario(d.id),
+  'eliminar-usuario': (d) => formEliminarUsuario(d.id),
+  recibo: (d) => abrirRecibo({ ventaId: d.venta, pagoId: d.pago }),
+  'tema': (d) => { Tema.poner(d.valor); pintar(); },
+  'ver-tutorial': () => Guia.verTutorial(),
+  'ver-novedades': () => Guia.verTodasLasNovedades(),
   'tab-morosos': (d) => { ui.tabMorosos = d.tab; pintar(); },
   semana: (d) => { ui.semanaOffset = Math.min(0, ui.semanaOffset + Number(d.paso)); pintar(); },
   sincronizar: () => { Nube.sincronizar(); toast(estadoNube.enLinea ? 'Sincronizando…' : 'Sin señal: se intenta solo cuando vuelva'); },

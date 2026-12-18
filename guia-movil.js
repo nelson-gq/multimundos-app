@@ -1,0 +1,78 @@
+/* Multimundos móvil - tutorial de primer uso y novedades de cada versión (carrusel).
+   Al publicar una versión nueva, agregá una entrada ARRIBA de NOVEDADES. */
+'use strict';
+const Guia = (() => {
+  const NOVEDADES = [
+    {
+      version: '1.5.0',
+      resumen: 'Recibo con sello PAGADO, tema oscuro, adelanto y más',
+      items: [
+        { icono: '🧾', titulo: 'Recibo del cobro', texto: 'Cada cobro genera un recibo tipo ticket con el sello PAGADO, el detalle, el total y las cuotas pendientes. Lo mandás por WhatsApp con "Compartir".' },
+        { icono: '💵', titulo: 'Campo Adelanto', texto: 'Al cargar una venta podés anotar el adelanto: se suma a lo cobrado ese día, sin descontar cuotas.' },
+        { icono: '🔍', titulo: 'Buscador mejorado', texto: 'Escribí 12, NT 12 o #12 y ese cliente aparece primero; después los NT parecidos, el nombre, la dirección, el teléfono y el artículo.' },
+        { icono: '🌙', titulo: 'Tema oscuro', texto: 'En "Más → Apariencia": automático (como el celular), claro u oscuro.' },
+        { icono: '⚠️', titulo: 'Morosos al día siguiente', texto: 'Una cuota pasa a moroso al día siguiente de su vencimiento si no se pagó.' },
+        { icono: '🗑️', titulo: 'Eliminar usuarios (Admin)', texto: 'El Admin puede eliminar usuarios en "Equipo", pasando sus clientes a otro vendedor o borrando lo que cargó.' },
+      ],
+    },
+  ];
+  const TUTORIAL = [
+    { icono: '👋', titulo: 'Bienvenido a Multimundos', texto: 'Tu cartera de clientes, cuotas y cobros en el celular, con o sin señal. Te mostramos lo principal en un minuto.' },
+    { icono: '👥', titulo: 'Clientes y ventas', texto: 'Cada cliente tiene su NT (número de tarjeta). Entrá a su ficha para cargar ventas: artículo, plan (semanal, quincenal o mensual), cuotas y monto. Si dejó algo al comprar, anotalo en "Adelanto".' },
+    { icono: '💵', titulo: 'Cobrar y mandar el recibo', texto: 'En la venta tocá "Cobrar", elegí cuántas cuotas pagó y listo. Se arma un recibo con el detalle y las cuotas pendientes, y lo mandás por WhatsApp.' },
+    { icono: '⚠️', titulo: 'Morosos', texto: 'Una cuota pasa a moroso al día siguiente de su vencimiento si no se pagó. En la pestaña de morosos ves quién debe y le avisás por WhatsApp.' },
+    { icono: '📅', titulo: 'Tu semana', texto: 'La semana de cobro va de martes a lunes. Ves lo que cobraste día por día.' },
+    { icono: '📶', titulo: 'Sin señal también', texto: 'Si no hay internet, todo queda guardado en el celular y se sube solo cuando vuelve la señal.' },
+    { icono: '🔒', titulo: 'Seguridad y comodidad', texto: 'En "Más" podés entrar con huella y elegir el tema claro u oscuro. Si prestás el celular, tocá "Salir".' },
+    { icono: '🚀', titulo: '¡Listo!', texto: 'Podés volver a ver esta guía desde Más → Ayuda. ¡Éxitos con las cobranzas!' },
+  ];
+  const clave = (id) => `mm-guia-${id}`;
+  const leer = (id) => { try { return JSON.parse(localStorage.getItem(clave(id)) || 'null') || {}; } catch (_) { return {}; } };
+  const guardarG = (id, v) => { try { localStorage.setItem(clave(id), JSON.stringify(v)); } catch (_) { /* sin almacenamiento */ } };
+  const partes = (v) => String(v || '0').split('.').map((n) => parseInt(n, 10) || 0);
+  const cmp = (a, b) => { const x = partes(a), y = partes(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
+
+  function carrusel({ titulo, sub, paginas, final, alCerrar }) {
+    let i = 0, cerrado = false;
+    const hoja = abrirHoja({
+      titulo, sub,
+      cuerpo: '<div class="guia-cuerpo"></div><div class="guia-puntos"></div>',
+      pie: `<div class="guia-botones"><button class="btn btn-sec" type="button" id="guia-atras">Anterior</button>
+            <button class="btn btn-primario" type="button" id="guia-sigue">Siguiente</button></div>
+            <button class="btn btn-texto btn-ancho" type="button" id="guia-saltar">Saltar</button>`,
+    });
+    const cuerpo = $('.guia-cuerpo', hoja), puntos = $('.guia-puntos', hoja);
+    const bAtras = $('#guia-atras', hoja), bSigue = $('#guia-sigue', hoja), bSaltar = $('#guia-saltar', hoja);
+    const salir = () => { if (cerrado) return; cerrado = true; cerrarHoja(); alCerrar?.(); };
+    const pintarP = () => {
+      const p = paginas[i];
+      cuerpo.innerHTML = `<div class="guia-pagina"><div class="guia-icono">${p.icono}</div><h3>${esc(p.titulo)}</h3><p>${esc(p.texto)}</p></div>`;
+      puntos.innerHTML = paginas.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('');
+      bAtras.style.visibility = i === 0 ? 'hidden' : 'visible';
+      bSigue.textContent = i === paginas.length - 1 ? final : 'Siguiente';
+      bSaltar.style.visibility = i === paginas.length - 1 ? 'hidden' : 'visible';
+    };
+    bAtras.addEventListener('click', () => { if (i > 0) { i--; pintarP(); } });
+    bSigue.addEventListener('click', () => { if (i < paginas.length - 1) { i++; pintarP(); } else salir(); });
+    bSaltar.addEventListener('click', salir);
+    pintarP();
+  }
+  const verTutorial = (alCerrar) => carrusel({ titulo: 'Cómo funciona', sub: 'Deslizá con los botones', paginas: TUTORIAL, final: '¡A trabajar!', alCerrar });
+  function verNovedades(desde, actual, alCerrar) {
+    const nuevas = NOVEDADES.filter((n) => cmp(n.version, desde) > 0 && cmp(n.version, actual) <= 0);
+    if (!nuevas.length) { alCerrar?.(); return false; }
+    carrusel({ titulo: `Novedades de la versión ${nuevas[0].version}`, sub: nuevas[0].resumen, paginas: nuevas.flatMap((n) => n.items), final: 'Entendido', alCerrar });
+    return true;
+  }
+  const verTodasLasNovedades = () => carrusel({ titulo: 'Novedades', sub: `Versión ${NOVEDADES[0].version}`, paginas: NOVEDADES.flatMap((n) => n.items), final: 'Cerrar' });
+
+  function alIngresar() {
+    if (!sesion || hojaAbierta()) return;
+    const id = sesion.id, version = VERSION_MOVIL.startsWith('__') ? NOVEDADES[0].version : VERSION_MOVIL;
+    const g = leer(id);
+    const marcar = () => guardarG(id, { tutorial: true, version });
+    if (!g.tutorial) return verTutorial(marcar);
+    if (cmp(version, g.version || '0.0.0') > 0 && !verNovedades(g.version || '0.0.0', version, marcar)) marcar();
+  }
+  return { alIngresar, verTutorial, verTodasLasNovedades, cmp, NOVEDADES };
+})();

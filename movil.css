@@ -300,3 +300,35 @@ a { color: inherit; }
 .perfil-email .fila-botones { margin-top: 10px; }
 .codigo-input { letter-spacing: 6px; font-size: 22px; text-align: center; }
 .perfil-foto .btn { white-space: nowrap; }
+
+/* Recibo, tutorial y novedades */
+.recibo-vista { display: grid; place-items: center; min-height: 140px; margin-bottom: 10px; }
+.recibo-img { max-width: 100%; max-height: 58dvh; border-radius: 12px; box-shadow: var(--shadow); }
+.guia-pagina { text-align: center; padding: 8px 6px; min-height: 230px; display: grid; align-content: center; gap: 8px; }
+.guia-icono { font-size: 54px; line-height: 1; }
+.guia-pagina h3 { font-size: 21px; margin-top: 4px; }
+.guia-pagina p { margin: 0; color: var(--ink-2); font-size: 15.5px; line-height: 1.55; }
+.guia-puntos { display: flex; justify-content: center; gap: 7px; padding: 8px 0; }
+.guia-puntos i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+.guia-puntos i.on { background: var(--primary); transform: scale(1.3); }
+.guia-botones { display: flex; gap: 10px; } .guia-botones .btn { flex: 1; }
+
+/* Tema oscuro (Más → Apariencia) */
+:root[data-tema="oscuro"] {
+  color-scheme: dark;
+  --bg: #0f1120; --surface: #181b30; --surface-2: #1f2340; --ink: #e8eaf8; --ink-2: #c4c8e6; --muted: #9aa0c4; --line: #2d3256;
+  --primary: #9b6bff; --primary-ink: #4c2a9a; --primary-soft: #2b2352;
+  --ok: #34d399; --ok-soft: #12332a; --warn: #fbbf24; --warn-soft: #3a2b10; --orange: #fb923c; --orange-soft: #3a2216;
+  --danger: #f87171; --danger-soft: #3b1b1f; --wa: #1fa855; --wa-soft: #12332a; --gray-soft: #23284a;
+  --shadow: 0 1px 2px rgba(0,0,0,.35), 0 4px 16px rgba(0,0,0,.3);
+}
+:root[data-tema="oscuro"] .acceso { background: linear-gradient(160deg, #1b1442 0%, var(--bg) 55%); }
+:root[data-tema="oscuro"] .btn-primario, :root[data-tema="oscuro"] .btn-cobrar, :root[data-tema="oscuro"] .btn-peligro { color: #fff; }
+:root[data-tema="oscuro"] .btn-cobrar { background: #059669; } :root[data-tema="oscuro"] .btn-peligro { background: #dc2626; }
+:root[data-tema="oscuro"] .btn-wa-sec, :root[data-tema="oscuro"] .accion.wa { color: #4ade80; }
+:root[data-tema="oscuro"] .aviso-ok { color: #6ee7b7; } :root[data-tema="oscuro"] .aviso-malo, :root[data-tema="oscuro"] .error-form { color: #fca5a5; }
+:root[data-tema="oscuro"] .aviso-naranja { color: #fdba74; }
+:root[data-tema="oscuro"] .accion.apagada { color: #5c6390; }
+/* logo con texto blanco */
+:root[data-tema="oscuro"] .acceso-logo { content: url("img/logo-claro.png"); }
+:root[data-tema="oscuro"] .aviso-version { background: #3a2e12 !important; color: #f3d98b !important; }
