@@ -32,13 +32,13 @@
       ['vendedorId', 'vendedor_id'], ['creado', 'creado'], ['cargadoPor', 'cargado_por']],
     ventas: [['id', 'id'], ['clienteId', 'cliente_id'], ['articulo', 'articulo'], ['fecha', 'fecha'], ['plan', 'plan'],
       ['cuotas', 'cuotas'], ['monto', 'monto'], ['saldoInicial', 'saldo_inicial'], ['primerVenc', 'primer_venc'],
-      ['creado', 'creado'], ['cargadoPor', 'cargado_por']],
+      ['adelanto', 'adelanto'], ['creado', 'creado'], ['cargadoPor', 'cargado_por']],
     pagos: [['id', 'id'], ['ventaId', 'venta_id'], ['fecha', 'fecha'], ['monto', 'monto'], ['creado', 'creado'], ['cobradoPor', 'cobrado_por']],
     avisos: [['id', 'id'], ['clienteId', 'cliente_id'], ['ventaId', 'venta_id'], ['tipo', 'tipo'], ['vence', 'vence'], ['texto', 'texto'],
       ['creado', 'creado'], ['enviadoPor', 'enviado_por']],
   };
   const NULABLES = new Set(['vendedor_id', 'primer_venc']); // se mandan aunque estén vacíos (para poder borrarlos)
-  const NUMEROS = new Set(['cuotas', 'monto', 'saldo_inicial']);
+  const NUMEROS = new Set(['cuotas', 'monto', 'saldo_inicial', 'adelanto']);
   const ORDEN = ['clientes', 'ventas', 'pagos', 'avisos']; // al subir: primero el cliente, después la venta, después el cobro
   // Tabla que todavía no existe en la nube (por ejemplo, avisos antes de correr whatsapp.sql): se ignora sin romper nada
   const faltaTabla = (e) => e?.code === 'PGRST205' || e?.code === '42P01' || /Could not find the table|does not exist/i.test(e?.message || '');
@@ -47,6 +47,8 @@
     const r = {};
     for (const [l, rem] of MAPA[tabla]) {
       let v = x[l];
+      // El adelanto solo viaja si hay (así las bases sin la columna nueva siguen andando)
+      if (rem === 'adelanto' && !(Number(v) > 0)) continue;
       if (v === undefined || v === null) { if (NULABLES.has(rem)) r[rem] = null; continue; }
       if (NUMEROS.has(rem)) v = Number(v);
       r[rem] = v;
@@ -91,7 +93,10 @@
     const m = new Map();
     for (const c of ctx.datos.clientes) m.set('clientes:' + c.id, aRemoto('clientes', c));
     for (const v of ctx.datos.ventas) {
-      m.set('ventas:' + v.id, aRemoto('ventas', v));
+      const fv = aRemoto('ventas', v);
+      // Si antes tenía adelanto en la nube y ahora no, se manda 0 para borrarlo
+      if (fv.adelanto === undefined && /"adelanto":/.test(ctx.sync.base['ventas:' + v.id] || '')) fv.adelanto = 0;
+      m.set('ventas:' + v.id, fv);
       for (const p of v.pagos || []) m.set('pagos:' + p.id, aRemoto('pagos', { ...p, ventaId: v.id }));
     }
     for (const a of ctx.datos.avisos || []) m.set('avisos:' + a.id, aRemoto('avisos', a));
@@ -648,6 +653,94 @@
       ctx = null;
       if (conSesionNube) { try { await sb.auth.signOut({ scope: 'local' }); } catch (_) {} }
       conSesionNube = false;
+    },
+
+    /* ----- Copias de seguridad (Admin) ----- */
+    // Datos de la última copia automática que hizo GitHub (la fila 'ultima_copia' de configuración)
+    ultimaCopia: () => ctx?.datos?.config?.ultima_copia || null,
+
+    // Foto de lo que hay hoy (en el mismo formato que una copia), para poder volver atrás tras restaurar
+    instantanea() {
+      const tablas = { clientes: [], ventas: [], pagos: [], avisos: [], configuracion: [], perfiles: [] };
+      for (const [k, fila] of filasLocales()) tablas[k.split(':')[0]].push({ ...fila, borrado: false });
+      const wa = ctx.datos.config?.whatsapp;
+      if (wa !== undefined) tablas.configuracion.push({ clave: 'whatsapp', valor: wa });
+      return { programa: 'Multimundos', formato: 1, tipo: 'antes-de-restaurar', generado: new Date().toISOString(), tablas };
+    },
+
+    // Columnas que se restauran de cada tabla (las del programa + el marcador de borrado)
+    _columnasCopia: (tabla) => [...MAPA[tabla].map(([, r]) => r), 'borrado'],
+
+    // Compara una copia con lo que hay hoy en la nube. No cambia nada.
+    async compararCopia(copia) {
+      if (!ctx || ctx.perfil.rol !== 'admin') return { error: 'Solo el Admin puede restaurar copias.' };
+      if (!conSesionNube) return { error: 'Se necesita conexión a internet para esto.' };
+      const t = copia?.tablas;
+      if (!t || !ORDEN.every((x) => Array.isArray(t[x] || (x === 'avisos' ? [] : null)))) return { error: 'La copia no tiene el formato esperado.' };
+      try {
+        const resumen = {};
+        for (const tabla of ORDEN) {
+          const enCopia = new Map((t[tabla] || []).map((r) => [r.id, r]));
+          const ahora = new Map();
+          for (let i = 0; ; i += 1000) {
+            const { data, error } = await sb.from(tabla).select('id, borrado').order('id').range(i, i + 999);
+            if (error) { if (tabla === 'avisos' && faltaTabla(error)) break; throw error; }
+            data.forEach((r) => ahora.set(r.id, r.borrado));
+            if (data.length < 1000) break;
+          }
+          let recupera = 0, quita = 0;
+          for (const [id, r] of enCopia) { if (!r.borrado && (!ahora.has(id) || ahora.get(id))) recupera++; }
+          for (const [id, borrado] of ahora) { const r = enCopia.get(id); if (!borrado && (!r || r.borrado)) quita++; }
+          resumen[tabla] = { enCopia: [...enCopia.values()].filter((r) => !r.borrado).length, hoy: [...ahora.values()].filter((b) => !b).length, recupera, quita };
+        }
+        return { ok: true, resumen, generado: copia.generado };
+      } catch (e) {
+        return { error: esErrorDeRed(e) ? 'Se necesita conexión a internet para esto.' : e.message };
+      }
+    },
+
+    // Deja la nube como estaba en la copia. Lo que hoy existe y no estaba en la copia queda marcado como borrado
+    // (nada se borra de verdad). Antes de llamar a esto el programa guarda el estado actual.
+    async restaurarCopia(copia, progreso) {
+      if (!ctx || ctx.perfil.rol !== 'admin') return { error: 'Solo el Admin puede restaurar copias.' };
+      if (!conSesionNube) return { error: 'Se necesita conexión a internet para esto.' };
+      const t = copia?.tablas || {};
+      try {
+        for (const tabla of ORDEN) {
+          const filas = (t[tabla] || []);
+          const cols = Nube._columnasCopia(tabla);
+          progreso?.(tabla);
+          // 1) Todo lo que figura en la copia vuelve a quedar como estaba
+          for (let i = 0; i < filas.length; i += 200) {
+            const lote = filas.slice(i, i + 200).map((r) => { const o = {}; for (const c of cols) if (r[c] !== undefined) o[c] = NUMEROS.has(c) && r[c] !== null ? Number(r[c]) : r[c]; return o; });
+            const { error } = await sb.from(tabla).upsert(lote, { onConflict: 'id' });
+            if (error) { if (tabla === 'avisos' && faltaTabla(error)) break; throw error; }
+          }
+          // 2) Lo que hoy está vigente y la copia no tiene, se marca como borrado
+          const enCopia = new Set(filas.map((r) => r.id));
+          const sobran = [];
+          for (let i = 0; ; i += 1000) {
+            const { data, error } = await sb.from(tabla).select('id').eq('borrado', false).order('id').range(i, i + 999);
+            if (error) { if (tabla === 'avisos' && faltaTabla(error)) break; throw error; }
+            data.forEach((r) => { if (!enCopia.has(r.id)) sobran.push(r.id); });
+            if (data.length < 1000) break;
+          }
+          for (let i = 0; i < sobran.length; i += 100) {
+            const { error } = await sb.from(tabla).update({ borrado: true }).in('id', sobran.slice(i, i + 100));
+            if (error) throw error;
+          }
+        }
+        // 3) Plantillas de WhatsApp
+        const wa = (t.configuracion || []).find((r) => r.clave === 'whatsapp');
+        if (wa) { const { error } = await sb.from('configuracion').upsert({ clave: 'whatsapp', valor: wa.valor }, { onConflict: 'clave' }); if (error) throw error; }
+      } catch (e) {
+        return { error: (esErrorDeRed(e) ? 'Se cortó la conexión a mitad de la restauración. Volvé a intentarlo: es seguro repetirla. ' : 'No se pudo terminar: ') + (e.message || '') };
+      }
+      // Se vuelve a bajar todo desde cero
+      ctx.sync.ultimaSync = {};
+      await persistir();
+      await sincronizar({ depurarTambien: true });
+      return { ok: true };
     },
 
     rechazados: () => (ctx ? Object.values(ctx.sync.rechazados) : []),

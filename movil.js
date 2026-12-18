@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.3.0';
+const VERSION_MOVIL = '1.4.0';
 // En el APK (Capacitor) la app corre dentro de Android: los enlaces se abren en sus apps y la huella usa la caja fuerte del celular
 const NATIVO = !!window.Capacitor?.isNativePlatform?.();
 const PLUGIN = (n) => window.Capacitor?.Plugins?.[n];
@@ -743,7 +743,7 @@ function tarjetaVenta(v, e) {
   const pagos = [...(v.pagos || [])].sort((a, b) => b.fecha.localeCompare(a.fecha) || (b.creado || '').localeCompare(a.creado || ''));
   let aviso = '';
   if (e.estado === 'moroso') aviso = `<div class="aviso aviso-malo">Debe ${e.cuotasAtrasadas} cuota(s): <b>${pesos(e.deuda)}</b> · ${e.diasAtraso} días de atraso</div>`;
-  else if (e.estado === 'vencida') aviso = `<div class="aviso aviso-naranja">La cuota ${e.proximaCuota} venció el ${fechaDia(e.proximoVenc)}. Si no paga antes del lunes, pasa a morosos.</div>`;
+  else if (e.estado === 'vencida') aviso = `<div class="aviso aviso-naranja">La cuota ${e.proximaCuota} venció el ${fechaDia(e.proximoVenc)}. Ya figura como moroso.</div>`;
   else if (e.proximoVenc) aviso = `<div class="aviso aviso-ok">Próxima cuota (n° ${e.proximaCuota}) vence el ${fechaDia(e.proximoVenc)}</div>`;
   return `
     <article class="venta ${e.estado === 'cancelada' ? 'cancelada' : ''}">
@@ -800,7 +800,7 @@ function pintarMorosos(cont) {
       <button class="${ui.tabMorosos === 'pronto' ? 'activo' : ''}" data-accion="tab-morosos" data-tab="pronto">Vencen pronto (${pronto.length})</button>
     </div>
     ${ui.tabMorosos === 'morosos'
-      ? `<div class="resumen-chico">Cierre del lunes ${fecha(MM.ultimoCierre())} · deuda total <b>${pesos(totalDeuda)}</b></div>`
+      ? `<div class="resumen-chico">Al ${fecha(MM.sumarDias(MM.hoy(), -1))} · deuda total <b>${pesos(totalDeuda)}</b></div>`
       : `<div class="resumen-chico">Cuotas vencidas esta semana y las que vencen hasta el ${fecha(limite)}.</div>`}
     ${lista.length ? lista.map(({ c, v, e }) => {
       const tipo = e.estado === 'moroso' || e.estado === 'vencida' ? 'atraso' : 'recordatorio';

@@ -67,7 +67,9 @@
   // Calcula el estado completo de una venta
   function estadoVenta(venta, opciones) {
     const fechaHoy = (opciones && opciones.hoy) || hoy();
-    const cierre = (opciones && opciones.cierre) || ultimoCierre(fechaHoy);
+    // Moroso = la cuota venció ayer o antes y no se pagó (desde el día siguiente al vencimiento).
+    // El cierre semanal (martes a lunes) solo sirve para los totales de cobranza, no para los morosos.
+    const cierre = (opciones && opciones.cierre) || sumarDias(fechaHoy, -1);
     const monto = Number(venta.monto) || 0;
     const cuotas = Number(venta.cuotas) || 0;
     const total = redondear(monto * cuotas);
@@ -93,7 +95,7 @@
     let estado = 'aldia';
     if (saldo <= 0) estado = 'cancelada';
     else if (deuda > 0) estado = 'moroso';
-    // Venció después del último cierre y no se pagó: todavía no es moroso (lo será en el próximo cierre)
+    // (Con la regla de "moroso al día siguiente" este estado ya no aparece; queda por si se pide un cierre distinto)
     else if (proximoVenc && proximoVenc < fechaHoy) estado = 'vencida';
     else if (proximoVenc && diasEntre(fechaHoy, proximoVenc) <= 7) estado = 'proxima';
 
