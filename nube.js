@@ -158,7 +158,7 @@
       for (let i = 0; i < altas.length; i += 200) {
         const grupo = altas.slice(i, i + 200);
         const consulta = async (filas) => {
-          const subirFilas = (fs) => sb.from(tabla).upsert(fs, { onConflict: 'id', ignoreDuplicates: !esAdmin && tabla !== 'clientes' });
+          const subirFilas = (fs) => sb.from(tabla).upsert(fs, { onConflict: 'id', ignoreDuplicates: !esAdmin && tabla !== 'clientes' && tabla !== 'ventas' });
           let r = await subirFilas(filas.map((x) => x.fila));
           // Base sin una columna nueva (falta correr su SQL en Supabase): se sube la fila sin ese dato
           const opc = OPCIONALES[tabla] || [];

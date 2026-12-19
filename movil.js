@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.5.2';
+const VERSION_MOVIL = '1.5.3';
 // En el APK (Capacitor) la app corre dentro de Android: los enlaces se abren en sus apps y la huella usa la caja fuerte del celular
 const NATIVO = !!window.Capacitor?.isNativePlatform?.();
 const PLUGIN = (n) => window.Capacitor?.Plugins?.[n];
@@ -807,9 +807,9 @@ function tarjetaVenta(v, e) {
           <button class="btn btn-cobrar" data-accion="cobrar" data-venta="${esc(v.id)}">${ICONOS.pesos} Cobrar</button>
           ${WA.numeroDe(buscarCliente(v.clienteId)) ? `<button class="btn btn-wa-sec" data-accion="whatsapp" data-venta="${esc(v.id)}" aria-label="Mandar WhatsApp">${ICONOS.whatsapp}</button>` : ''}
         </div>` : ''}
-      ${esAdmin() ? `<div class="fila-admin">
+      ${puedeEditarVenta(v) ? `<div class="fila-admin">
         <button class="btn btn-sec btn-chico" data-accion="editar-venta" data-venta="${esc(v.id)}">${ICONOS.editar} Editar venta</button>
-        <button class="btn btn-peligro-sec btn-chico" data-accion="eliminar-venta" data-venta="${esc(v.id)}">${ICONOS.borrar} Eliminar</button></div>` : ''}
+        ${esAdmin() ? `<button class="btn btn-peligro-sec btn-chico" data-accion="eliminar-venta" data-venta="${esc(v.id)}">${ICONOS.borrar} Eliminar</button>` : ''}</div>` : ''}
       ${pagos.length ? `
         <details class="pagos" ${esAdmin() ? 'data-admin' : ''}>
           <summary>Cobros (${pagos.length}) · último ${fecha(pagos[0].fecha)}</summary>
@@ -1779,10 +1779,17 @@ function formCliente(clienteId) {
    Alta de venta
    ========================================================= */
 const DIAS_ATRAS_VENDEDOR = 7;
+// El Admin edita cualquier venta. El vendedor, las de su cartera: artículo y plan siempre;
+// cuotas y monto solo si todavía no tiene cobros; la fecha y el adelanto no los puede cambiar.
+const puedeEditarVenta = (v) => !!sesion && !!v && (esAdmin() || (sesion.rol === 'vendedor' && buscarCliente(v.clienteId)?.vendedorId === sesion.id));
 function formVenta(clienteId, ventaId) {
   if (!puedeCargar()) return;
   const v = ventaId ? buscarVenta(ventaId) : null;
-  if (ventaId && (!v || !esAdmin())) return;
+  if (ventaId && (!v || !puedeEditarVenta(v))) return;
+  const limitado = !!v && !esAdmin();
+  const conPagos = !!v && (v.pagos || []).length > 0;
+  const bloqF = limitado ? 'disabled' : '';
+  const bloqM = limitado && conPagos ? 'disabled' : '';
   const c = buscarCliente(v ? v.clienteId : clienteId);
   if (!puedeVerCliente(c)) return;
   const plan0 = v?.plan || 'S';
@@ -1794,7 +1801,7 @@ function formVenta(clienteId, ventaId) {
     cuerpo: `
       <form id="f-venta" class="form" autocomplete="off" novalidate>
         <label class="campo"><span>Artículo o producto *</span><input name="articulo" maxlength="80" placeholder="Ej: Ventilador de pie" value="${esc(v?.articulo)}"></label>
-        <label class="campo"><span>Fecha de venta *</span><input name="fecha" type="date" value="${esc(v?.fecha || hoy)}" max="${hoy}" min="${min}">
+        <label class="campo"><span>Fecha de venta *</span><input name="fecha" type="date" ${bloqF} value="${esc(v?.fecha || hoy)}" max="${hoy}" min="${min}">
           ${esAdmin() ? '' : `<small class="sub">Hasta ${DIAS_ATRAS_VENDEDOR} días atrás. Para fechas anteriores, pedíselo al Admin.</small>`}</label>
         <div class="campo"><span>Plan *</span>
           <div class="planes">${['S', 'Q', 'M'].map((p) => `
@@ -1802,10 +1809,10 @@ function formVenta(clienteId, ventaId) {
               <span>${planChip(p)}<b>${MM.PLANES[p].nombre}</b><small>${p === 'S' ? 'Cada 7 días' : p === 'Q' ? 'Cada 15 días' : 'Cada mes'}</small></span></label>`).join('')}
           </div></div>
         <div class="fila2">
-          <label class="campo"><span>Cuotas *</span><input name="cuotas" inputmode="numeric" maxlength="3" value="${esc(v?.cuotas ?? '')}"></label>
-          <label class="campo"><span>Monto de cuota *</span><div class="prefijo"><i>$</i><input name="monto" inputmode="decimal" maxlength="12" value="${esc(v?.monto ?? '')}"></div></label>
+          <label class="campo"><span>Cuotas *</span><input name="cuotas" inputmode="numeric" maxlength="3" ${bloqM} value="${esc(v?.cuotas ?? '')}"></label>
+          <label class="campo"><span>Monto de cuota *</span><div class="prefijo"><i>$</i><input name="monto" inputmode="decimal" maxlength="12" ${bloqM} value="${esc(v?.monto ?? '')}"></div></label>
         </div>
-        <label class="campo"><span>Adelanto (opcional)</span><div class="prefijo"><i>$</i><input name="adelanto" inputmode="decimal" maxlength="12" placeholder="0" value="${esc(v?.adelanto || '')}"></div>
+        <label class="campo"><span>Adelanto (opcional)</span><div class="prefijo"><i>$</i><input name="adelanto" inputmode="decimal" maxlength="12" ${bloqF} placeholder="0" value="${esc(v?.adelanto || '')}"></div>
           <small class="sub">Lo que deja al comprar. Se suma a lo cobrado ese día y no descuenta cuotas.</small></label>
         <div class="resumen-box" id="resumen-venta"></div>
         <div class="error-form" hidden></div>
@@ -1838,7 +1845,7 @@ function formVenta(clienteId, ventaId) {
     if (!x.articulo) return mostrarError(form, 'Ingresá el artículo o producto.', 'articulo');
     if (!x.fecha) return mostrarError(form, 'Ingresá la fecha de venta.', 'fecha');
     if (x.fecha > MM.hoy()) return mostrarError(form, 'La fecha de venta no puede ser posterior a hoy.', 'fecha');
-    if (x.fecha < min) return mostrarError(form, esAdmin() ? 'La fecha tiene más de 3 años: revisá el año.' : `Solo podés cargar ventas de los últimos ${DIAS_ATRAS_VENDEDOR} días.`, 'fecha');
+    if (x.fecha < min && !limitado) return mostrarError(form, esAdmin() ? 'La fecha tiene más de 3 años: revisá el año.' : `Solo podés cargar ventas de los últimos ${DIAS_ATRAS_VENDEDOR} días.`, 'fecha');
     if (!(x.cuotas >= 1 && x.cuotas <= 520)) return mostrarError(form, 'La cantidad de cuotas tiene que ser entre 1 y 520.', 'cuotas');
     if (!(x.monto > 0)) return mostrarError(form, 'Ingresá el monto de cada cuota.', 'monto');
     if (isNaN(x.adelanto) || x.adelanto < 0) return mostrarError(form, 'El adelanto tiene que ser un monto (o dejalo vacío).', 'adelanto');

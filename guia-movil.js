@@ -4,6 +4,13 @@
 const Guia = (() => {
   const NOVEDADES = [
     {
+      version: '1.5.3',
+      resumen: 'Corregí las ventas de tu cartera',
+      items: [
+        { icono: '✏️', titulo: 'Editar ventas', texto: 'Podés editar el artículo y el plan de tus ventas. Las cuotas y el monto, solo si todavía no tiene cobros.' },
+      ],
+    },
+    {
       version: '1.5.2',
       resumen: 'Mis semanas, cierre configurable, borrar cobros y WhatsApp confirmado',
       items: [
