@@ -79,6 +79,12 @@
     return '549' + d;
   }
 
+  // Número usable para WhatsApp de un cliente: null si está mal escrito o si se marcó que no tiene WhatsApp
+  function numeroDe(cliente) {
+    if (!cliente || cliente.wa === 'no') return null;
+    return telefonoWhatsApp(cliente.telefono);
+  }
+
   function telefonoLegible(numero) {
     if (!numero) return '';
     const local = numero.slice(3);
@@ -125,11 +131,12 @@
 
   // modo 'escritorio' abre la aplicación de WhatsApp instalada; 'web' abre WhatsApp en el navegador
   function enlace(numero, texto, modo) {
-    if (modo === 'escritorio') return `whatsapp://send?phone=${numero}&text=${encodeURIComponent(texto)}`;
-    return `https://api.whatsapp.com/send?phone=${numero}&text=${encodeURIComponent(texto)}`;
+    const t = texto ? `&text=${encodeURIComponent(texto)}` : ''; // sin texto: solo se abre el chat
+    if (modo === 'escritorio') return `whatsapp://send?phone=${numero}${t}`;
+    return `https://api.whatsapp.com/send?phone=${numero}${t}`;
   }
 
-  const WA = { TIPOS, PLANTILLAS, VARIABLES, telefonoWhatsApp, telefonoLegible, variables, completar, enlace };
+  const WA = { TIPOS, PLANTILLAS, VARIABLES, telefonoWhatsApp, numeroDe, telefonoLegible, variables, completar, enlace };
   if (typeof module !== 'undefined' && module.exports) module.exports = WA;
   else global.WA = WA;
 })(typeof window !== 'undefined' ? window : globalThis);

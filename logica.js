@@ -44,12 +44,47 @@
     return sumarDias(h, -atras);
   }
 
-  // Semana de cobro que contiene una fecha: de martes 00:00 a lunes 23:59 (el lunes es el cierre)
+  // Cierre de la semana de cobro: lo define el Admin (por defecto, lunes a las 23:59).
+  // La semana empieza el día siguiente al cierre y termina el día del cierre.
+  const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  const CIERRE = { dia: 1, hora: '23:59', min: 1439 };
+  function configurarCierre(c) {
+    const dia = c ? Number(c.dia) : NaN;
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String((c && c.hora) || ''));
+    const okHora = !!m && Number(m[1]) <= 23 && Number(m[2]) <= 59;
+    CIERRE.dia = Number.isInteger(dia) && dia >= 0 && dia <= 6 ? dia : 1;
+    CIERRE.hora = okHora ? String(Number(m[1])).padStart(2, '0') + ':' + m[2] : '23:59';
+    CIERRE.min = okHora ? Number(m[1]) * 60 + Number(m[2]) : 1439;
+    return { dia: CIERRE.dia, hora: CIERRE.hora };
+  }
+  const textoCierre = () => DIAS[CIERRE.dia] + ' a las ' + CIERRE.hora;
+  const nombreDia = (fecha) => DIAS[aFecha(fecha).getDay()];
+
+  // Semana de cobro que contiene una fecha: empieza el día después del cierre y termina el día del cierre
   function semana(fecha) {
     const f = fecha || hoy();
     const dow = aFecha(f).getDay();
-    const fin = sumarDias(f, (1 - dow + 7) % 7);
+    const fin = sumarDias(f, (CIERRE.dia - dow + 7) % 7);
     return { inicio: sumarDias(fin, -6), fin };
+  }
+
+  // Fecha con la que un cobro entra en una semana. Si se cargó el mismo día del cierre pero después
+  // de la hora de cierre, cuenta para la semana siguiente (se toma el día siguiente).
+  function fechaEfectiva(fecha, creado) {
+    if (!creado || !fecha) return fecha;
+    const d = new Date(creado);
+    if (isNaN(d) || aTexto(d) !== fecha) return fecha;
+    if (aFecha(fecha).getDay() === CIERRE.dia && d.getHours() * 60 + d.getMinutes() > CIERRE.min) return sumarDias(fecha, 1);
+    return fecha;
+  }
+  // La semana que está abierta ahora (si hoy es el día de cierre y ya pasó la hora, ya es la siguiente)
+  function semanaActual(ahora) {
+    const d = ahora || new Date();
+    return semana(fechaEfectiva(aTexto(d), d.toISOString()));
+  }
+  // ¿El cobro (fecha + momento en que se cargó) pertenece a la semana abierta? Solo esos se pueden modificar.
+  function cobroEnSemanaAbierta(fecha, creado, ahora) {
+    return semana(fechaEfectiva(fecha, creado)).fin === semanaActual(ahora).fin;
   }
 
   const redondear = (n) => Math.round(n * 100) / 100;
@@ -106,7 +141,50 @@
     };
   }
 
-  const MM = { PLANES, hoy, sumarDias, sumarMeses, diasEntre, vencimiento, ultimoCierre, semana, estadoVenta, leerNumero, aFecha, aTexto };
+  // Historial de semanas de cobro (martes a lunes) a partir de una lista de cobros [{ fecha, monto }].
+  // Devuelve las semanas desde la primera con cobros hasta la actual (las vacías cuentan como 0),
+  // de la más nueva a la más vieja, y los totales. "cantidad" limita a las últimas N semanas (0 = todas).
+  function resumenSemanas(cobros, fechaHoy, cantidad) {
+    const hoyF = fechaHoy || hoy();
+    const actual = (fechaHoy ? semana(hoyF) : semanaActual()).inicio;
+    const porSemana = new Map();
+    let primera = actual;
+    for (const c of cobros || []) {
+      const monto = Number(c.monto) || 0;
+      if (!c.fecha || !(monto > 0)) continue;
+      const ini = semana(fechaEfectiva(c.fecha, c.creado)).inicio;
+      if (ini > actual) continue; // cobros con fecha futura no cuentan todavía
+      if (ini < primera) primera = ini;
+      const s = porSemana.get(ini) || { total: 0, cobros: 0 };
+      s.total = redondear(s.total + monto); s.cobros++;
+      porSemana.set(ini, s);
+    }
+    const todas = [];
+    for (let ini = primera; ini <= actual; ini = sumarDias(ini, 7)) {
+      const s = porSemana.get(ini) || { total: 0, cobros: 0 };
+      todas.push({ inicio: ini, fin: sumarDias(ini, 6), total: s.total, cobros: s.cobros, enCurso: ini === actual });
+    }
+    todas.forEach((s, i) => {
+      const ant = i > 0 ? todas[i - 1].total : 0;
+      s.vsAnterior = ant > 0 ? Math.round(((s.total - ant) / ant) * 100) : null;
+    });
+    const n = cantidad > 0 ? Math.min(cantidad, todas.length) : todas.length;
+    const elegidas = todas.slice(todas.length - n);
+    const total = redondear(elegidas.reduce((a, s) => a + s.total, 0));
+    let mejor = null;
+    for (const s of elegidas) if (s.total > 0 && (!mejor || s.total > mejor.total)) mejor = s;
+    const actualS = todas[todas.length - 1];
+    const anteriorS = todas.length > 1 ? todas[todas.length - 2] : null;
+    return {
+      semanas: elegidas.slice().reverse(), // de la más nueva a la más vieja
+      total, promedio: n ? redondear(total / n) : 0, mejor,
+      actual: actualS, anterior: anteriorS,
+      vsAnterior: actualS && anteriorS && anteriorS.total > 0 ? Math.round(((actualS.total - anteriorS.total) / anteriorS.total) * 100) : null,
+      cantidadTotal: todas.length,
+    };
+  }
+
+  const MM = { DIAS, configurarCierre, textoCierre, nombreDia, fechaEfectiva, semanaActual, cobroEnSemanaAbierta, PLANES, hoy, sumarDias, sumarMeses, diasEntre, vencimiento, ultimoCierre, semana, resumenSemanas, estadoVenta, leerNumero, aFecha, aTexto };
   if (typeof module !== 'undefined' && module.exports) module.exports = MM;
   else global.MM = MM;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -29,7 +29,7 @@
   /* ---------- Formato del programa <-> formato de la base ---------- */
   const MAPA = {
     clientes: [['id', 'id'], ['nt', 'nt'], ['nombre', 'nombre'], ['direccion', 'direccion'], ['telefono', 'telefono'],
-      ['vendedorId', 'vendedor_id'], ['creado', 'creado'], ['cargadoPor', 'cargado_por']],
+      ['vendedorId', 'vendedor_id'], ['wa', 'wa'], ['creado', 'creado'], ['cargadoPor', 'cargado_por']],
     ventas: [['id', 'id'], ['clienteId', 'cliente_id'], ['articulo', 'articulo'], ['fecha', 'fecha'], ['plan', 'plan'],
       ['cuotas', 'cuotas'], ['monto', 'monto'], ['saldoInicial', 'saldo_inicial'], ['primerVenc', 'primer_venc'],
       ['adelanto', 'adelanto'], ['creado', 'creado'], ['cargadoPor', 'cargado_por']],
@@ -39,6 +39,9 @@
   };
   const NULABLES = new Set(['vendedor_id', 'primer_venc']); // se mandan aunque estén vacíos (para poder borrarlos)
   const NUMEROS = new Set(['cuotas', 'monto', 'saldo_inicial', 'adelanto']);
+  // Columnas nuevas que pueden faltar en la nube (si no se corrió su SQL, se sube sin ellas y nada se bloquea)
+  const OPCIONALES = { ventas: ['adelanto'], clientes: ['wa'] };
+  const sinOpcionales = (tabla, fila) => { const r = { ...fila }; for (const c of OPCIONALES[tabla] || []) delete r[c]; return r; };
   const ORDEN = ['clientes', 'ventas', 'pagos', 'avisos']; // al subir: primero el cliente, después la venta, después el cobro
   // Tabla que todavía no existe en la nube (por ejemplo, avisos antes de correr whatsapp.sql): se ignora sin romper nada
   const faltaTabla = (e) => e?.code === 'PGRST205' || e?.code === '42P01' || /Could not find the table|does not exist/i.test(e?.message || '');
@@ -49,6 +52,7 @@
       let v = x[l];
       // El adelanto solo viaja si hay (así las bases sin la columna nueva siguen andando)
       if (rem === 'adelanto' && !(Number(v) > 0)) continue;
+      if (rem === 'wa' && !v) continue; // la marca de WhatsApp solo viaja si hay una
       if (v === undefined || v === null) { if (NULABLES.has(rem)) r[rem] = null; continue; }
       if (NUMEROS.has(rem)) v = Number(v);
       r[rem] = v;
@@ -91,7 +95,12 @@
   // Lo que hay localmente, en formato de la base: clave "tabla:id" -> fila
   function filasLocales() {
     const m = new Map();
-    for (const c of ctx.datos.clientes) m.set('clientes:' + c.id, aRemoto('clientes', c));
+    for (const c of ctx.datos.clientes) {
+      const fc = aRemoto('clientes', c);
+      // Si antes tenía marca de WhatsApp en la nube y ahora no, se manda vacío para borrarla
+      if (fc.wa === undefined && /"wa":/.test(ctx.sync.base['clientes:' + c.id] || '')) fc.wa = '';
+      m.set('clientes:' + c.id, fc);
+    }
     for (const v of ctx.datos.ventas) {
       const fv = aRemoto('ventas', v);
       // Si antes tenía adelanto en la nube y ahora no, se manda 0 para borrarlo
@@ -141,28 +150,31 @@
     if (!lista.length) return;
     const esAdmin = rol === 'admin';
     let cambio = false;
-    // Si la nube rechazó algo por la columna "adelanto" (todavía no creada), se reintenta todo lo rechazado:
-    // la venta ahora se sube sin el adelanto y sus cobros/avisos ya pueden seguir.
-    if (Object.values(ctx.sync.rechazados).some((x) => /adelanto/i.test(x.error || ''))) { ctx.sync.rechazados = {}; cambio = true; }
+    // Si la nube rechazó algo por una columna nueva todavía no creada (adelanto, wa), se reintenta todo lo rechazado:
+    // ahora se sube sin esa columna y lo que dependía de eso ya puede seguir.
+    if (Object.values(ctx.sync.rechazados).some((x) => /adelanto|'wa'/i.test(x.error || ''))) { ctx.sync.rechazados = {}; cambio = true; }
     for (const tabla of ORDEN) {
       const altas = lista.filter((x) => x.tabla === tabla && !x.borrar);
       for (let i = 0; i < altas.length; i += 200) {
         const grupo = altas.slice(i, i + 200);
         const consulta = async (filas) => {
-          const subirFilas = (fs) => sb.from(tabla).upsert(fs, { onConflict: 'id', ignoreDuplicates: !esAdmin });
+          const subirFilas = (fs) => sb.from(tabla).upsert(fs, { onConflict: 'id', ignoreDuplicates: !esAdmin && tabla !== 'clientes' });
           let r = await subirFilas(filas.map((x) => x.fila));
-          // Base sin la columna "adelanto" (falta correr supabase/adelanto-0.4.0.sql): se sube la venta sin ese dato
-          if (r.error && tabla === 'ventas' && /adelanto/i.test(r.error.message || '')) {
-            r = await subirFilas(filas.map((x) => { const { adelanto, ...resto } = x.fila; return resto; }));
+          // Base sin una columna nueva (falta correr su SQL en Supabase): se sube la fila sin ese dato
+          const opc = OPCIONALES[tabla] || [];
+          if (r.error && opc.some((c) => (r.error.message || '').toLowerCase().includes("'" + c + "'"))) {
+            r = await subirFilas(filas.map((x) => sinOpcionales(tabla, x.fila)));
             if (!r.error) {
-              filas.forEach((x) => { if (x.fila.adelanto !== undefined) x.parcial = true; });
-              if (filas.some((x) => x.parcial)) ultimoError = 'Falta correr el SQL del adelanto en Supabase: el adelanto de algunas ventas todavía no se sube a la nube.';
+              filas.forEach((x) => { if (opc.some((c) => x.fila[c] !== undefined)) x.parcial = true; });
+              if (filas.some((x) => x.parcial)) ultimoError = tabla === 'ventas'
+                ? 'Falta correr el SQL del adelanto en Supabase: el adelanto de algunas ventas todavía no se sube a la nube.'
+                : 'Falta correr el SQL de la marca de WhatsApp en Supabase: esa marca todavía no se sube a la nube.';
             }
           }
           return r;
         };
-        // Lo subido sin adelanto queda como pendiente (se vuelve a intentar cuando exista la columna)
-        const sello = (x) => { if (!x.parcial) return x.sello; const { adelanto, ...resto } = x.fila; return JSON.stringify(resto); };
+        // Lo subido sin esas columnas queda como pendiente (se vuelve a intentar cuando existan)
+        const sello = (x) => (x.parcial ? JSON.stringify(sinOpcionales(tabla, x.fila)) : x.sello);
         const { error } = await consulta(grupo);
         if (!error) { grupo.forEach((x) => { ctx.sync.base[x.k] = sello(x); delete ctx.sync.rechazados[x.k]; }); cambio = true; continue; }
         if (esErrorDeRed(error)) throw error;
@@ -178,7 +190,25 @@
       }
     }
     // Bajas (solo el Admin borra; en el servidor se marcan como borradas)
-    const bajas = lista.filter((x) => x.borrar);
+    let bajas = lista.filter((x) => x.borrar);
+    if (bajas.length && !esAdmin) {
+      // Un vendedor solo puede anular cobros propios de la semana abierta: el servidor lo controla.
+      const cobros = bajas.filter((x) => x.tabla === 'pagos');
+      bajas = bajas.filter((x) => x.tabla !== 'pagos');
+      let rechazo = false;
+      for (let i = 0; i < cobros.length; i += 100) {
+        const parte = cobros.slice(i, i + 100).map((x) => x.id);
+        const { data, error } = await sb.from('pagos').update({ borrado: true }).in('id', parte).select('id');
+        if (error) { if (esErrorDeRed(error)) throw error; if (!faltaTabla(error)) ultimoError = error.message; rechazo = true; parte.forEach((id) => delete ctx.sync.base['pagos:' + id]); continue; }
+        const hechos = new Set((data || []).map((r) => r.id));
+        for (const id of parte) {
+          delete ctx.sync.base['pagos:' + id];
+          if (!hechos.has(id)) { rechazo = true; ultimoError = 'La nube no permitió anular un cobro (solo se puede en la semana abierta y si es tuyo). Se volvió a cargar.'; }
+        }
+        cambio = true;
+      }
+      if (rechazo) ctx.sync.ultimaSync = {};
+    }
     if (bajas.length && esAdmin) {
       for (const tabla of [...ORDEN].reverse()) {
         const ids = bajas.filter((x) => x.tabla === tabla).map((x) => x.id);

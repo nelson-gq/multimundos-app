@@ -4,6 +4,17 @@
 const Guia = (() => {
   const NOVEDADES = [
     {
+      version: '1.5.2',
+      resumen: 'Mis semanas, cierre configurable, borrar cobros y WhatsApp confirmado',
+      items: [
+        { icono: '📊', titulo: 'Historial de semanas', texto: 'En "Mi semana" tocá "Historial": totales, promedio, mejor semana y gráfico de barras de todas tus semanas de cobro.' },
+        { icono: '⏰', titulo: 'Cierre de semana a elección', texto: 'El Admin elige el día y la hora del cierre desde "Más". Por defecto, lunes 23:59.' },
+        { icono: '🗑️', titulo: 'Borrar un cobro mal cargado', texto: 'Podés borrar tus cobros mientras la semana siga abierta; de semanas cerradas, no.' },
+        { icono: '✏️', titulo: 'Editar tus clientes', texto: 'Podés modificar los datos de los clientes que cargaste vos.' },
+        { icono: '✅', titulo: 'WhatsApp confirmado', texto: 'Marcá si el número del cliente tiene WhatsApp y probalo con un toque.' },
+      ],
+    },
+    {
       version: '1.5.1',
       resumen: 'Recibo con sello PAGADO, tema oscuro, adelanto y más',
       items: [
@@ -21,7 +32,7 @@ const Guia = (() => {
     { icono: '👥', titulo: 'Clientes y ventas', texto: 'Cada cliente tiene su NT (número de tarjeta). Entrá a su ficha para cargar ventas: artículo, plan (semanal, quincenal o mensual), cuotas y monto. Si dejó algo al comprar, anotalo en "Adelanto".' },
     { icono: '💵', titulo: 'Cobrar y mandar el recibo', texto: 'En la venta tocá "Cobrar", elegí cuántas cuotas pagó y listo. Se arma un recibo con el detalle y las cuotas pendientes, y lo mandás por WhatsApp.' },
     { icono: '⚠️', titulo: 'Morosos', texto: 'Una cuota pasa a moroso al día siguiente de su vencimiento si no se pagó. En la pestaña de morosos ves quién debe y le avisás por WhatsApp.' },
-    { icono: '📅', titulo: 'Tu semana', texto: 'La semana de cobro va de martes a lunes. Ves lo que cobraste día por día.' },
+    { icono: '📅', titulo: 'Tu semana', texto: 'La semana de cobro cierra el día y la hora que decide el Admin (por defecto, lunes 23:59). Si cargaste un cobro mal, podés borrarlo mientras la semana siga abierta.' },
     { icono: '📶', titulo: 'Sin señal también', texto: 'Si no hay internet, todo queda guardado en el celular y se sube solo cuando vuelve la señal.' },
     { icono: '🔒', titulo: 'Seguridad y comodidad', texto: 'En "Más" podés entrar con huella y elegir el tema claro u oscuro. Si prestás el celular, tocá "Salir".' },
     { icono: '🚀', titulo: '¡Listo!', texto: 'Podés volver a ver esta guía desde Más → Ayuda. ¡Éxitos con las cobranzas!' },

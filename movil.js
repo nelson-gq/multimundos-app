@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.5.1';
+const VERSION_MOVIL = '1.5.2';
 // En el APK (Capacitor) la app corre dentro de Android: los enlaces se abren en sus apps y la huella usa la caja fuerte del celular
 const NATIVO = !!window.Capacitor?.isNativePlatform?.();
 const PLUGIN = (n) => window.Capacitor?.Plugins?.[n];
@@ -98,6 +98,9 @@ function normalizarDatos(d) {
 }
 const esAdmin = () => sesion?.rol === 'admin';
 const esVisitante = () => sesion?.rol === 'visitante';
+// El Admin edita cualquier cliente; el vendedor solo los que cargó él y que están en su cartera
+const puedeEditarCliente = (c) => !!c && !!sesion && (sesion.rol === 'admin' || (sesion.rol === 'vendedor' && c.cargadoPor === sesion.id && c.vendedorId === sesion.id));
+
 const veTodo = () => esAdmin() || esVisitante();
 const puedeCargar = () => !!sesion && !esVisitante();
 
@@ -306,8 +309,9 @@ function listaCobros({ por, desde, hasta }) {
   for (const v of datos.ventas) {
     for (const p of v.pagos || []) {
       if (por !== undefined && (p.cobradoPor || null) !== por) continue;
-      if (desde && p.fecha < desde) continue;
-      if (hasta && p.fecha > hasta) continue;
+      const fe = MM.fechaEfectiva(p.fecha, p.creado);
+      if (desde && fe < desde) continue;
+      if (hasta && fe > hasta) continue;
       out.push({ p, v, c: buscarCliente(v.clienteId) });
     }
     // El adelanto cuenta como cobrado el día de la venta (no reduce las cuotas)
@@ -323,6 +327,13 @@ const sumar = (lista) => lista.reduce((s, x) => s + (Number(x.p.monto) || 0), 0)
 
 /* ---------- WhatsApp ---------- */
 const WA_BASE = { empresa: 'Multimundos', diasAviso: 2, ofrecerAlCargar: true, plantillas: {} };
+// Marca de WhatsApp del cliente (la define el vendedor al probar el chat)
+function waInsignia(c) {
+  if (!c || !String(c.telefono || '').trim()) return '';
+  if (c.wa === 'ok') return '<span class="wa-ins ok">✓ WhatsApp confirmado</span>';
+  if (c.wa === 'no') return '<span class="wa-ins no">✗ Sin WhatsApp</span>';
+  return '<span class="wa-ins">WhatsApp sin confirmar</span>';
+}
 function configWA() {
   const c = (datos.config && datos.config.whatsapp) || {};
   return { ...WA_BASE, ...c, plantillas: { ...WA.PLANTILLAS, ...(c.plantillas || {}) } };
@@ -623,6 +634,7 @@ function pintarEstado() {
 
 function pintar() {
   if (!sesion || !$('#contenido')) return;
+  MM.configurarCierre(datos.config && datos.config.cierre);
   // Barra de abajo
   $$('.barra-btn').forEach((b) => b.classList.toggle('activo', b.dataset.vista === ui.vista && !ui.ficha));
   const nMorosos = clientesVisibles().filter((c) => resumenCliente(c).estado === 'moroso').length;
@@ -740,7 +752,7 @@ function pintarFicha(cont) {
   const c = buscarCliente(ui.ficha);
   if (!puedeVerCliente(c)) { ui.ficha = null; return pintar(); }
   const r = resumenCliente(c);
-  const numeroWA = WA.telefonoWhatsApp(c.telefono);
+  const numeroWA = WA.numeroDe(c);
   $('#cab-izq').innerHTML = `<button class="icono-btn" data-accion="atras" aria-label="Volver">${ICONOS.volver}</button>`;
   $('#cab-titulo').textContent = `NT ${c.nt}`;
   const mapa = c.direccion ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.direccion + ', Tandil')}` : null;
@@ -759,11 +771,11 @@ function pintarFicha(cont) {
     </div>
     <div class="ficha-info">
       <div><span>Dirección</span><b>${esc(c.direccion || '—')}</b></div>
-      <div><span>Teléfono</span><b>${esc(c.telefono || '—')}</b></div>
+      <div><span>Teléfono</span><b>${esc(c.telefono || '—')}</b> ${waInsignia(c)}</div>
       <div><span>Saldo total</span><b>${pesos(r.saldo)}</b></div>
       <div><span>Deuda</span><b class="${r.deuda > 0 ? 'rojo' : ''}">${pesos(r.deuda)}</b></div>
     </div>
-    ${esAdmin() ? `<div class="fila-admin"><button class="btn btn-sec btn-chico" data-accion="editar-cliente" data-cliente="${esc(c.id)}">${ICONOS.editar} Editar cliente / cambiar vendedor</button></div>` : ''}
+    ${puedeEditarCliente(c) ? `<div class="fila-admin"><button class="btn btn-sec btn-chico" data-accion="editar-cliente" data-cliente="${esc(c.id)}">${ICONOS.editar} ${esAdmin() ? 'Editar cliente / cambiar vendedor' : 'Editar cliente'}</button></div>` : ''}
     <div class="seccion-titulo"><h3>Ventas</h3>
       ${puedeCargar() ? `<button class="btn btn-sec btn-chico" data-accion="nueva-venta" data-cliente="${esc(c.id)}">${ICONOS.agregar} Venta</button>` : ''}</div>
     ${r.vs.length ? r.vs.map(({ v, e }) => tarjetaVenta(v, e)).join('') : '<div class="vacio">Este cliente todavía no tiene ventas.</div>'}`;
@@ -793,7 +805,7 @@ function tarjetaVenta(v, e) {
       ${e.estado !== 'cancelada' && puedeCargar() ? `
         <div class="venta-botones">
           <button class="btn btn-cobrar" data-accion="cobrar" data-venta="${esc(v.id)}">${ICONOS.pesos} Cobrar</button>
-          ${WA.telefonoWhatsApp(buscarCliente(v.clienteId)?.telefono) ? `<button class="btn btn-wa-sec" data-accion="whatsapp" data-venta="${esc(v.id)}" aria-label="Mandar WhatsApp">${ICONOS.whatsapp}</button>` : ''}
+          ${WA.numeroDe(buscarCliente(v.clienteId)) ? `<button class="btn btn-wa-sec" data-accion="whatsapp" data-venta="${esc(v.id)}" aria-label="Mandar WhatsApp">${ICONOS.whatsapp}</button>` : ''}
         </div>` : ''}
       ${esAdmin() ? `<div class="fila-admin">
         <button class="btn btn-sec btn-chico" data-accion="editar-venta" data-venta="${esc(v.id)}">${ICONOS.editar} Editar venta</button>
@@ -801,7 +813,7 @@ function tarjetaVenta(v, e) {
       ${pagos.length ? `
         <details class="pagos" ${esAdmin() ? 'data-admin' : ''}>
           <summary>Cobros (${pagos.length}) · último ${fecha(pagos[0].fecha)}</summary>
-          ${pagos.slice(0, 30).map((p) => `<div class="pago"><span>${fecha(p.fecha)}${p.creado ? ` · ${hora(p.creado)}` : ''}</span><span class="sub">${(p.cobradoPor ? esc(nombreUsuario(p.cobradoPor).split(' ')[0]) : '')}</span><b>${pesos(p.monto)}</b>${puedeCargar() ? `<button class="anular" data-accion="recibo" data-venta="${esc(v.id)}" data-pago="${esc(p.id)}" aria-label="Ver recibo">Recibo</button>` : ''}${esAdmin() ? `<button class="anular" data-accion="anular-pago" data-venta="${esc(v.id)}" data-pago="${esc(p.id)}" aria-label="Anular cobro">Anular</button>` : ''}</div>`).join('')}
+          ${pagos.slice(0, 30).map((p) => `<div class="pago"><span>${fecha(p.fecha)}${p.creado ? ` · ${hora(p.creado)}` : ''}</span><span class="sub">${(p.cobradoPor ? esc(nombreUsuario(p.cobradoPor).split(' ')[0]) : '')}</span><b>${pesos(p.monto)}</b>${puedeCargar() ? `<button class="anular" data-accion="recibo" data-venta="${esc(v.id)}" data-pago="${esc(p.id)}" aria-label="Ver recibo">Recibo</button>` : ''}${puedeAnularPago(p) ? `<button class="anular" data-accion="anular-pago" data-venta="${esc(v.id)}" data-pago="${esc(p.id)}" aria-label="Anular cobro">${esAdmin() ? 'Anular' : 'Borrar'}</button>` : ''}</div>`).join('')}
         </details>` : ''}
     </article>`;
 }
@@ -855,7 +867,7 @@ function pintarMorosos(cont) {
           </div>
           ${puedeCargar() ? `<div class="venta-botones">
             <button class="btn btn-cobrar" data-accion="cobrar" data-venta="${esc(v.id)}">${ICONOS.pesos} Cobrar</button>
-            ${WA.telefonoWhatsApp(c.telefono) ? `<button class="btn btn-wa-sec ${previo ? 'hecho' : ''}" data-accion="whatsapp" data-venta="${esc(v.id)}" data-tipo="${tipo}">${ICONOS.whatsapp} ${tipo === 'atraso' ? 'Reclamar' : 'Recordar'}</button>` : '<span class="sub">Sin celular válido</span>'}
+            ${WA.numeroDe(c) ? `<button class="btn btn-wa-sec ${previo ? 'hecho' : ''}" data-accion="whatsapp" data-venta="${esc(v.id)}" data-tipo="${tipo}">${ICONOS.whatsapp} ${tipo === 'atraso' ? 'Reclamar' : 'Recordar'}</button>` : '<span class="sub">Sin celular válido</span>'}
           </div>` : ''}
         </article>`;
     }).join('') : `<div class="vacio">${ui.tabMorosos === 'morosos' ? '¡No hay morosos! 🎉' : 'No hay cuotas por vencer en estos días.'}</div>`}`;
@@ -864,18 +876,39 @@ function pintarMorosos(cont) {
 /* =========================================================
    Mi semana
    ========================================================= */
+// Estadísticas de semanas de cobro de una persona (por = id de usuario; undefined = todos)
+function htmlHistorial(por) {
+  const n = ui.semanasN === undefined ? 12 : ui.semanasN;
+  const res = MM.resumenSemanas(listaCobros({ por }).map(({ p }) => ({ fecha: p.fecha, monto: p.monto, creado: p.creado })), undefined, n);
+  return `<div class="sem-barra-sel" style="justify-content:space-between;margin:6px 0">
+      <span>Cierre: ${MM.textoCierre()}${res.cantidadTotal > res.semanas.length ? ' · últimas ' + res.semanas.length + ' de ' + res.cantidadTotal : ''}</span>
+      <label>Ver <select id="sem-n">${[[4, '4 semanas'], [12, '12 semanas'], [26, '26 semanas'], [0, 'Todas']].map(([v, t]) => `<option value="${v}" ${v === n ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    </div>${htmlSemanas(res)}`;
+}
+function ligarHistorial(cont) {
+  $('#sem-n', cont)?.addEventListener('change', (ev) => { ui.semanasN = Number(ev.target.value); pintar(); });
+}
+
 function pintarSemana(cont) {
+  const modo = ui.semanaModo === 'historial' ? 'historial' : 'semana';
+  const segmento = `<div class="segmento">
+      <button class="${modo === 'semana' ? 'activo' : ''}" data-accion="semana-modo" data-modo="semana">Esta semana</button>
+      <button class="${modo === 'historial' ? 'activo' : ''}" data-accion="semana-modo" data-modo="historial">Historial</button></div>`;
+  if (modo === 'historial') {
+    $('#cab-titulo').textContent = 'Mis semanas';
+    cont.innerHTML = segmento + htmlHistorial(sesion.id);
+    return ligarHistorial(cont);
+  }
   $('#cab-titulo').textContent = 'Mi semana';
-  const base = MM.sumarDias(MM.hoy(), 7 * ui.semanaOffset);
-  const sem = MM.semana(base);
+  const sem = ui.semanaOffset === 0 ? MM.semanaActual() : MM.semana(MM.sumarDias(MM.semanaActual().fin, 7 * ui.semanaOffset));
   const cobros = listaCobros({ por: sesion.id, desde: sem.inicio, hasta: sem.fin });
   const total = sumar(cobros);
   const porDia = new Map();
   for (const x of cobros) { if (!porDia.has(x.p.fecha)) porDia.set(x.p.fecha, []); porDia.get(x.p.fecha).push(x); }
-  cont.innerHTML = `
+  cont.innerHTML = segmento + `
     <div class="semana-nav">
       <button class="icono-btn" data-accion="semana" data-paso="-1" aria-label="Semana anterior">${ICONOS.volver}</button>
-      <div><b>Martes ${fechaCorta(sem.inicio)} al lunes ${fechaCorta(sem.fin)}</b><small>${ui.semanaOffset === 0 ? 'Semana actual (cierra el lunes)' : ui.semanaOffset === -1 ? 'Semana pasada' : `Hace ${-ui.semanaOffset} semanas`}</small></div>
+      <div><b>${textoSemana(sem)}</b><small>${ui.semanaOffset === 0 ? 'Semana actual (cierra el ' + MM.textoCierre() + ')' : ui.semanaOffset === -1 ? 'Semana pasada' : `Hace ${-ui.semanaOffset} semanas`}</small></div>
       <button class="icono-btn girado" data-accion="semana" data-paso="1" aria-label="Semana siguiente" ${ui.semanaOffset >= 0 ? 'disabled' : ''}>${ICONOS.volver}</button>
     </div>
     <div class="total-semana"><span>Cobrado por mí</span><b>${pesos(total)}</b><small>${cobros.length} cobro${cobros.length === 1 ? '' : 's'}</small></div>
@@ -892,7 +925,8 @@ function pintarSemana(cont) {
 /* =========================================================
    Cobros por vendedor (Admin y Visitante)
    ========================================================= */
-const textoSemana = (s) => `Martes ${fechaCorta(s.inicio)} al lunes ${fecha(s.fin)}`;
+const mayus = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+const textoSemana = (s) => `${mayus(MM.nombreDia(s.inicio))} ${fechaCorta(s.inicio)} al ${MM.nombreDia(s.fin)} ${fecha(s.fin)}`;
 function cobradores() {
   const ids = new Map();
   datos.usuarios.filter((u) => u.rol === 'vendedor').forEach((u) => ids.set(u.id, u));
@@ -908,12 +942,12 @@ const porDe = (key) => (key === '__sin' ? null : key);
 function pintarCobros(cont) {
   if (ui.cobrosDe !== undefined) return pintarCobrosDe(cont, ui.cobrosDe);
   $('#cab-titulo').textContent = 'Cobros';
-  const sem = MM.semana(MM.hoy());
+  const sem = MM.semanaActual();
   const anterior = MM.semana(MM.sumarDias(sem.inicio, -1));
   const lista = cobradores();
   const total = sumar(listaCobros({ desde: sem.inicio, hasta: sem.fin }));
   cont.innerHTML = `
-    <div class="total-semana"><span>Total cobrado esta semana</span><b>${pesos(total)}</b><small>${textoSemana(sem)} · cierra el lunes a las 23:59</small></div>
+    <div class="total-semana"><span>Total cobrado esta semana</span><b>${pesos(total)}</b><small>${textoSemana(sem)} · cierra el ${MM.textoCierre()}</small></div>
     ${lista.length ? lista.map(({ key, u }) => {
       const por = porDe(key);
       const actual = listaCobros({ por, desde: sem.inicio, hasta: sem.fin });
@@ -937,7 +971,7 @@ function pintarCobrosDe(cont, key) {
   $('#cab-izq').innerHTML = `<button class="icono-btn" data-accion="cobros-volver" aria-label="Volver">${ICONOS.volver}</button>`;
   $('#cab-titulo').textContent = nombre;
   const todos = listaCobros({ por });
-  const actual = MM.semana(MM.hoy());
+  const actual = MM.semanaActual();
   const semanas = [];
   let s = actual;
   const primera = todos.length ? MM.semana(todos[todos.length - 1].p.fecha).inicio : actual.inicio;
@@ -949,12 +983,8 @@ function pintarCobrosDe(cont, key) {
   const cerradas = semanas.filter((x) => x.s.inicio !== actual.inicio);
   const promedio = cerradas.length ? Math.round(sumar(cerradas.flatMap((x) => x.lista)) / cerradas.length) : 0;
   cont.innerHTML = `
-    <div class="ficha-info">
-      <div><span>Semana en curso</span><b>${pesos(sumar(semanas[0]?.lista || []))}</b></div>
-      <div><span>Promedio por semana</span><b>${pesos(promedio)}</b></div>
-      <div><span>Semanas con cobros</span><b>${cerradas.length}</b></div>
-      <div><span>Total histórico</span><b>${pesos(sumar(todos))}</b></div>
-    </div>
+    ${htmlHistorial(por === null ? null : por)}
+    <div class="seccion-titulo" style="margin-top:14px"><h3>Cobros de cada semana</h3></div>
     ${semanas.map(({ s: sem, lista }, i) => {
       const enCurso = sem.inicio === actual.inicio;
       return `
@@ -968,6 +998,7 @@ function pintarCobrosDe(cont, key) {
             </button>`).join('') : '<div class="vacio">Sin cobros esta semana.</div>'}
         </details>`;
     }).join('')}`;
+  ligarHistorial(cont);
 }
 
 /* =========================================================
@@ -976,7 +1007,7 @@ function pintarCobrosDe(cont, key) {
 const ROLES = { admin: 'Admin', vendedor: 'Vendedor', visitante: 'Visitante' };
 function pintarEquipo(cont) {
   $('#cab-titulo').textContent = 'Equipo';
-  const sem = MM.semana(MM.hoy());
+  const sem = MM.semanaActual();
   const vends = datos.usuarios.filter((u) => u.rol === 'vendedor')
     .sort((a, b) => (a.activo === false) - (b.activo === false) || normalizar(a.nombre).localeCompare(normalizar(b.nombre)));
   const sinVendedor = datos.clientes.filter((c) => !c.vendedorId).length;
@@ -1165,10 +1196,16 @@ async function activarUsuario(id) {
 }
 
 /* ---------- Corregir datos (solo Admin) ---------- */
+// El Admin anula cualquier cobro. El vendedor solo borra los suyos, mientras su semana siga abierta.
+function puedeAnularPago(p) {
+  return !!sesion && !!p && (esAdmin() || (sesion.rol === 'vendedor' && p.cobradoPor === sesion.id && MM.cobroEnSemanaAbierta(p.fecha, p.creado)));
+}
 function anularPago(ventaId, pagoId) {
   const v = buscarVenta(ventaId);
   const p = v?.pagos.find((x) => x.id === pagoId);
-  if (!esAdmin() || !p) return;
+  if (!p) return;
+  MM.configurarCierre(datos.config && datos.config.cierre);
+  if (!puedeAnularPago(p)) { toast('Ese cobro es de una semana ya cerrada (o no es tuyo): no se puede borrar', 'error'); return; }
   if (!confirm(`¿Anular el cobro de ${pesos(p.monto)} del ${fecha(p.fecha)} (${v.articulo}), registrado por ${nombreUsuario(p.cobradoPor)}? El saldo vuelve a subir.`)) return;
   v.pagos = v.pagos.filter((x) => x.id !== p.id);
   guardar(); pintar(); toast('Cobro anulado');
@@ -1383,6 +1420,16 @@ function pintarMas(cont) {
           ? `<p>Queda con su ícono, como cualquier aplicación.</p><button class="btn btn-primario btn-ancho" data-accion="instalar">Instalar Multimundos</button>`
           : '<p>En Chrome: tocá el menú <b>⋮</b> y elegí <b>Instalar aplicación</b> (o <b>Agregar a la pantalla principal</b>). En iPhone: botón <b>Compartir</b> → <b>Agregar a inicio</b>.</p>'}
       </section>` : ''}
+    ${esAdmin() ? `<section class="tarjeta">
+      <h3>Cierre de la semana de cobro</h3>
+      <p>Al llegar ese día y hora la semana se cierra: los vendedores ya no pueden borrar cobros de ella.</p>
+      <div class="fila-botones" style="flex-wrap:wrap">
+        <select id="cierre-dia">${[1, 2, 3, 4, 5, 6, 0].map((n) => `<option value="${n}" ${MM.configurarCierre(datos.config && datos.config.cierre).dia === n ? 'selected' : ''}>${mayus(MM.DIAS[n])}</option>`).join('')}</select>
+        <input type="time" id="cierre-hora" value="${MM.configurarCierre(datos.config && datos.config.cierre).hora}">
+      </div>
+      <button class="btn btn-primario btn-ancho" data-accion="guardar-cierre" style="margin-top:8px">Guardar cierre</button>
+      <p class="sub" style="margin-top:6px">Ahora cierra el ${MM.textoCierre()}.</p>
+    </section>` : ''}
     <section class="tarjeta">
       <h3>Apariencia</h3>
       <div class="fila-botones">${[['auto', 'Automática'], ['claro', 'Clara'], ['oscuro', 'Oscura']].map(([k, t]) => `<button class="btn ${Tema.leer() === k ? 'btn-primario' : 'btn-sec'} btn-chico" data-accion="tema" data-valor="${k}">${t}</button>`).join('')}</div>
@@ -1480,7 +1527,7 @@ function formCobro(ventaId) {
   const e = MM.estadoVenta(v);
   if (e.saldo <= 0) return toast('Esta venta ya está pagada', 'error');
   const restantes = Math.max(1, Math.ceil(e.saldo / v.monto - 1e-9));
-  const tieneWA = !!WA.telefonoWhatsApp(c.telefono);
+  const tieneWA = !!WA.numeroDe(c);
   const hoja = abrirHoja({
     titulo: 'Registrar cobro',
     sub: `${esc(c.nombre)} · NT ${esc(c.nt)} · ${esc(v.articulo)}`,
@@ -1553,8 +1600,8 @@ function formWhatsApp({ clienteId, ventaId, tipo, pago } = {}) {
   if (!puedeCargar()) return;
   const c = buscarCliente(clienteId) || buscarCliente(buscarVenta(ventaId)?.clienteId);
   if (!puedeVerCliente(c)) return;
-  const numeroWA = WA.telefonoWhatsApp(c.telefono);
-  if (!numeroWA) return toast('El teléfono de este cliente no sirve para WhatsApp', 'error');
+  const numeroWA = WA.numeroDe(c);
+  if (!numeroWA) return toast(c.wa === 'no' ? 'Este cliente está marcado como sin WhatsApp (se cambia en Editar)' : 'El teléfono de este cliente no sirve para WhatsApp', 'error');
   const ventas = ventasDe(c.id);
   let venta = ventaId ? buscarVenta(ventaId) : null;
   if (!venta && tipo !== 'bienvenida') venta = ventas.find((v) => MM.estadoVenta(v).estado !== 'cancelada') || ventas[0] || null;
@@ -1637,7 +1684,7 @@ function ntLibre(vendedorId) {
 function formCliente(clienteId) {
   if (!puedeCargar()) return;
   const c = clienteId ? buscarCliente(clienteId) : null;
-  if (clienteId && (!c || !esAdmin())) return;
+  if (clienteId && !puedeEditarCliente(c)) return;
   const cartera0 = c ? (c.vendedorId || null) : esAdmin() ? (ui.carteraDe || null) : sesion.id;
   const hoja = abrirHoja({
     titulo: c ? 'Editar cliente' : 'Agregar cliente',
@@ -1647,12 +1694,21 @@ function formCliente(clienteId) {
         <label class="campo"><span>Nombre y apellido *</span><input name="nombre" maxlength="80" autocapitalize="words" value="${esc(c?.nombre)}"></label>
         <label class="campo"><span>Dirección</span><input name="direccion" maxlength="120" autocapitalize="words" value="${esc(c?.direccion)}"></label>
         <label class="campo"><span>Teléfono celular</span><input name="telefono" type="tel" inputmode="tel" maxlength="30" placeholder="Ej: 249 401-0249" value="${esc(c?.telefono)}"><small id="ayuda-tel" class="sub"></small></label>
+        <div class="campo wa-estado"><span>¿Ese número tiene WhatsApp?</span>
+          <select name="wa">
+            <option value="" ${!c?.wa ? 'selected' : ''}>Sin confirmar</option>
+            <option value="ok" ${c?.wa === 'ok' ? 'selected' : ''}>✓ Confirmado: tiene WhatsApp</option>
+            <option value="no" ${c?.wa === 'no' ? 'selected' : ''}>✗ No tiene WhatsApp</option>
+          </select>
+          <button type="button" class="btn btn-sec btn-ancho" id="wa-probar">${ICONOS.whatsapp} Probar WhatsApp</button>
+          <small class="sub">Tocá "Probar" para abrir el chat. Si abre bien, marcá "Confirmado"; si WhatsApp dice que el número no existe, marcá "No tiene".</small>
+        </div>
         ${esAdmin() ? `<label class="campo"><span>Vendedor (cartera)</span><select name="vendedor"><option value="">Sin vendedor</option>
           ${vendedores().map((u) => `<option value="${esc(u.id)}" ${cartera0 === u.id ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}</select></label>` : ''}
         <label class="campo"><span>NT · número de tarjeta *</span><input name="nt" inputmode="numeric" maxlength="8" value="${c ? esc(c.nt) : ntLibre(cartera0)}"><small class="sub" id="nt-ayuda">${c ? 'Si cambiás de vendedor y el número está ocupado en esa cartera, te sugerimos uno libre.' : 'Sugerido: el primer número libre de la cartera'}</small></label>
         ${c ? '' : '<label class="check"><input type="checkbox" name="seguir" checked> Cargar una venta para este cliente</label>'}
         <div class="error-form" hidden></div>
-        ${c ? `<button class="btn btn-peligro-sec btn-ancho" type="button" data-accion="eliminar-cliente" data-cliente="${esc(c.id)}">${ICONOS.borrar} Eliminar cliente</button>` : ''}
+        ${c && esAdmin() ? `<button class="btn btn-peligro-sec btn-ancho" type="button" data-accion="eliminar-cliente" data-cliente="${esc(c.id)}">${ICONOS.borrar} Eliminar cliente</button>` : ''}
       </form>`,
     pie: `<button class="btn btn-primario btn-grande btn-ancho" type="submit" form="f-cliente">${c ? 'Guardar cambios' : 'Guardar cliente'}</button>`,
   });
@@ -1662,10 +1718,20 @@ function formCliente(clienteId) {
     const t = f.telefono.value.trim();
     const n = WA.telefonoWhatsApp(t);
     $('#ayuda-tel', form).innerHTML = !t ? 'Con código de área, para poder mandarle WhatsApp.'
-      : n ? `<span class="verde">✓ WhatsApp: ${esc(WA.telefonoLegible(n))}</span>` : '<span class="rojo">Falta el código de área (por ejemplo 249).</span>';
+      : n ? `<span class="verde">✓ Número bien escrito: ${esc(WA.telefonoLegible(n))} (no se puede comprobar si tiene WhatsApp)</span>` : '<span class="rojo">Falta el código de área (por ejemplo 249).</span>';
   };
   f.telefono.addEventListener('input', ayudaTel);
   ayudaTel();
+  // Si se cambia el número, la confirmación anterior ya no vale
+  const telOriginal = f.telefono.value.trim();
+  f.telefono.addEventListener('input', () => { if (f.telefono.value.trim() !== telOriginal) f.wa.value = ''; });
+  $('#wa-probar', form).addEventListener('click', () => {
+    const n = WA.telefonoWhatsApp(f.telefono.value);
+    if (!n) return toast('Primero escribí un número válido, con código de área', 'error');
+    if (NATIVO) abrirAfuera(WA.enlace(n, '', 'escritorio'), WA.enlace(n, '', 'web'));
+    else window.open(WA.enlace(n, '', 'web'), '_blank', 'noopener');
+    toast('Se abrió el chat: si WhatsApp lo muestra bien marcá "Confirmado"; si dice que no existe, "No tiene"');
+  });
   f.vendedor?.addEventListener('change', () => {
     const dest = f.vendedor.value || null;
     if (!c) { f.nt.value = ntLibre(dest); return; }
@@ -1685,7 +1751,7 @@ function formCliente(clienteId) {
     if (repetido) return mostrarError(form, `El NT ${ntLimpio} ya es de ${repetido.nombre}. Usá otro (el ${ntLibre(cartera)} está libre).`, 'nt');
     if (c) {
       const cambioCartera = (c.vendedorId || null) !== cartera;
-      Object.assign(c, { nombre, nt: ntLimpio, direccion: f.direccion.value.trim(), telefono: f.telefono.value.trim(), vendedorId: cartera });
+      Object.assign(c, { nombre, nt: ntLimpio, direccion: f.direccion.value.trim(), telefono: f.telefono.value.trim(), wa: f.telefono.value.trim() ? f.wa.value : '', vendedorId: cartera });
       cerrarHoja();
       guardar();
       toast(cambioCartera ? `Cliente pasado a la cartera de ${cartera ? nombreUsuario(cartera) : 'nadie (sin vendedor)'}` : 'Cliente actualizado');
@@ -1693,7 +1759,7 @@ function formCliente(clienteId) {
     }
     const id = uid();
     datos.clientes.push({
-      id, nombre, nt: ntLimpio, direccion: f.direccion.value.trim(), telefono: f.telefono.value.trim(),
+      id, nombre, nt: ntLimpio, direccion: f.direccion.value.trim(), telefono: f.telefono.value.trim(), wa: f.telefono.value.trim() ? f.wa.value : '',
       vendedorId: cartera, creado: new Date().toISOString(), cargadoPor: sesion.id,
     });
     const seguir = f.seguir.checked;
@@ -1705,7 +1771,7 @@ function formCliente(clienteId) {
     pintar();
     window.scrollTo(0, 0);
     if (seguir) setTimeout(() => formVenta(id), 150);
-    else if (configWA().ofrecerAlCargar && WA.telefonoWhatsApp(f.telefono.value)) setTimeout(() => formWhatsApp({ clienteId: id, tipo: 'bienvenida' }), 150);
+    else if (configWA().ofrecerAlCargar && WA.telefonoWhatsApp(f.telefono.value) && f.wa.value !== 'no') setTimeout(() => formWhatsApp({ clienteId: id, tipo: 'bienvenida' }), 150);
   });
 }
 
@@ -1793,7 +1859,7 @@ function formVenta(clienteId, ventaId) {
     cerrarHoja();
     guardar();
     toast(`Venta cargada: ${x.articulo}${adelanto ? ` · adelanto de ${pesos(adelanto)} sumado a la semana` : ''}`);
-    if (configWA().ofrecerAlCargar && WA.telefonoWhatsApp(c.telefono)) setTimeout(() => formWhatsApp({ ventaId: id, tipo: 'venta' }), 250);
+    if (configWA().ofrecerAlCargar && WA.numeroDe(c)) setTimeout(() => formWhatsApp({ ventaId: id, tipo: 'venta' }), 250);
   });
 }
 
@@ -1812,6 +1878,15 @@ function toast(msg, tipo) {
    Clics
    ========================================================= */
 const ACCIONES = {
+  'guardar-cierre': async () => {
+    const hora = $('#cierre-hora').value;
+    if (!/^\d{1,2}:\d{2}$/.test(hora)) return toast('Elegí una hora válida', 'error');
+    const r = await Nube.guardarConfig('cierre', { dia: Number($('#cierre-dia').value), hora });
+    if (r.error) return toast(r.error, 'error');
+    MM.configurarCierre(datos.config && datos.config.cierre);
+    toast('Cierre guardado: ' + MM.textoCierre()); pintar();
+  },
+  'semana-modo': (d) => { ui.semanaModo = d.modo; pintar(); },
   vista: (d) => { ui.vista = d.vista; ui.ficha = null; ui.cobrosDe = undefined; if (d.vista !== 'cartera') ui.carteraDe = null; pintar(); window.scrollTo(0, 0); },
   filtro: (d) => { ui.filtro = d.filtro; ui.mostrar = 60; pintar(); },
   'mostrar-mas': () => { ui.mostrar += 100; pintarListaClientes(); },
