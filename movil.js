@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.5.3';
+const VERSION_MOVIL = '1.6.0';
 // En el APK (Capacitor) la app corre dentro de Android: los enlaces se abren en sus apps y la huella usa la caja fuerte del celular
 const NATIVO = !!window.Capacitor?.isNativePlatform?.();
 const PLUGIN = (n) => window.Capacitor?.Plugins?.[n];
@@ -340,7 +340,7 @@ function configWA() {
 }
 const avisosDe = (clienteId) => datos.avisos.filter((a) => a.clienteId === clienteId).sort((a, b) => (b.creado || '').localeCompare(a.creado || ''));
 const avisoPrevio = ({ clienteId, ventaId, tipo, vence }) =>
-  avisosDe(clienteId).find((a) => a.tipo === tipo && (!ventaId || a.ventaId === ventaId) && (tipo !== 'recordatorio' || a.vence === vence));
+  avisosDe(clienteId).find((a) => a.tipo === tipo && (!ventaId || a.ventaId === ventaId) && (tipo !== 'hoy' || a.vence === vence));
 
 /* =========================================================
    Estado de la pantalla
@@ -655,7 +655,7 @@ function pintar() {
 /* =========================================================
    Cartera
    ========================================================= */
-const FILTROS = [['todos', 'Todos'], ['moroso', 'Morosos'], ['pronto', 'Vencen pronto'], ['aldia', 'Al día']];
+const FILTROS = [['todos', 'Todos'], ['moroso', 'Morosos'], ['hoy', 'Vencen hoy'], ['aldia', 'Al día']];
 function pintarCartera(cont) {
   if (ui.carteraDe && !veTodo()) ui.carteraDe = null;
   $('#cab-titulo').textContent = ui.carteraDe ? `Cartera de ${nombreUsuario(ui.carteraDe).split(' ')[0]}` : veTodo() ? 'Todos los clientes' : 'Mi cartera';
@@ -705,7 +705,7 @@ function pintarListaClientes() {
   const puntaje = puntajeBusqueda(q);
   if (q) filas = filas.map((x) => ({ ...x, p: puntaje(x.c) })).filter((x) => x.p > 0);
   if (ui.filtro === 'moroso') filas = filas.filter((x) => x.r.estado === 'moroso');
-  else if (ui.filtro === 'pronto') filas = filas.filter((x) => x.r.estado === 'proxima' || x.r.estado === 'vencida');
+  else if (ui.filtro === 'hoy') { const hoy = MM.hoy(); filas = filas.filter((x) => x.r.vs.some(({ e }) => e.estado !== 'cancelada' && e.proximoVenc === hoy)); }
   else if (ui.filtro === 'aldia') filas = filas.filter((x) => x.r.estado === 'aldia');
   filas.sort((a, b) => (q && b.p !== a.p ? b.p - a.p : 0) || (ORDEN_ESTADO[a.r.estado] - ORDEN_ESTADO[b.r.estado]) || (ntNum(a.c.nt) - ntNum(b.c.nt)));
   const total = filas.length;
@@ -824,14 +824,13 @@ function tarjetaVenta(v, e) {
 function pintarMorosos(cont) {
   $('#cab-titulo').textContent = 'Avisos';
   const hoy = MM.hoy();
-  const limite = MM.sumarDias(hoy, Math.max(Number(configWA().diasAviso) || 0, 3));
   const morosos = [];
   const pronto = [];
   for (const c of clientesVisibles()) {
     for (const v of ventasDe(c.id)) {
       const e = MM.estadoVenta(v);
       if (e.estado === 'moroso') morosos.push({ c, v, e });
-      else if (e.estado === 'vencida' || (e.proximoVenc && e.proximoVenc >= hoy && e.proximoVenc <= limite && e.estado !== 'cancelada')) pronto.push({ c, v, e });
+      else if (e.proximoVenc === hoy && e.estado !== 'cancelada') pronto.push({ c, v, e });
     }
   }
   morosos.sort((a, b) => b.e.diasAtraso - a.e.diasAtraso || b.e.deuda - a.e.deuda);
@@ -841,15 +840,15 @@ function pintarMorosos(cont) {
   cont.innerHTML = `
     <div class="segmento">
       <button class="${ui.tabMorosos === 'morosos' ? 'activo' : ''}" data-accion="tab-morosos" data-tab="morosos">Morosos (${morosos.length})</button>
-      <button class="${ui.tabMorosos === 'pronto' ? 'activo' : ''}" data-accion="tab-morosos" data-tab="pronto">Vencen pronto (${pronto.length})</button>
+      <button class="${ui.tabMorosos === 'hoy' ? 'activo' : ''}" data-accion="tab-morosos" data-tab="hoy">Vencen hoy (${pronto.length})</button>
     </div>
     ${ui.tabMorosos === 'morosos'
       ? `<div class="resumen-chico">Al ${fecha(MM.sumarDias(MM.hoy(), -1))} · deuda total <b>${pesos(totalDeuda)}</b></div>`
-      : `<div class="resumen-chico">Cuotas vencidas esta semana y las que vencen hasta el ${fecha(limite)}.</div>`}
+      : `<div class="resumen-chico">Cuotas que vencen hoy (${fecha(hoy)}): recordales el pago y cobrales en el día.</div>`}
     ${lista.length ? lista.map(({ c, v, e }) => {
-      const tipo = e.estado === 'moroso' || e.estado === 'vencida' ? 'atraso' : 'recordatorio';
+      const tipo = e.estado === 'moroso' ? 'atraso' : 'hoy';
       const hace7 = new Date(Date.now() - 7 * 864e5).toISOString();
-      const previo = tipo === 'recordatorio'
+      const previo = tipo === 'hoy'
         ? avisoPrevio({ clienteId: c.id, ventaId: v.id, tipo, vence: e.proximoVenc })
         : avisosDe(c.id).find((a) => a.tipo === 'atraso' && a.ventaId === v.id && (a.creado || '') >= hace7);
       return `
@@ -870,7 +869,7 @@ function pintarMorosos(cont) {
             ${WA.numeroDe(c) ? `<button class="btn btn-wa-sec ${previo ? 'hecho' : ''}" data-accion="whatsapp" data-venta="${esc(v.id)}" data-tipo="${tipo}">${ICONOS.whatsapp} ${tipo === 'atraso' ? 'Reclamar' : 'Recordar'}</button>` : '<span class="sub">Sin celular válido</span>'}
           </div>` : ''}
         </article>`;
-    }).join('') : `<div class="vacio">${ui.tabMorosos === 'morosos' ? '¡No hay morosos! 🎉' : 'No hay cuotas por vencer en estos días.'}</div>`}`;
+    }).join('') : `<div class="vacio">${ui.tabMorosos === 'morosos' ? '¡No hay morosos! 🎉' : 'Hoy no vence ninguna cuota.'}</div>`}`;
 }
 
 /* =========================================================
@@ -1607,7 +1606,7 @@ function formWhatsApp({ clienteId, ventaId, tipo, pago } = {}) {
   if (!venta && tipo !== 'bienvenida') venta = ventas.find((v) => MM.estadoVenta(v).estado !== 'cancelada') || ventas[0] || null;
   if (!tipo) {
     const e = venta ? MM.estadoVenta(venta) : null;
-    tipo = !venta ? 'bienvenida' : e.estado === 'moroso' || e.estado === 'vencida' ? 'atraso' : 'recordatorio';
+    tipo = !venta ? 'bienvenida' : e.estado === 'moroso' || e.estado === 'vencida' ? 'atraso' : 'hoy';
   }
   const cfg = configWA();
   const yaBienvenida = !!avisoPrevio({ clienteId: c.id, tipo: 'bienvenida' });
@@ -1658,7 +1657,7 @@ function formWhatsApp({ clienteId, ventaId, tipo, pago } = {}) {
     const ahora = new Date().toISOString();
     const registrar = (tp) => datos.avisos.push({
       id: uid(), clienteId: c.id, ventaId: v ? v.id : null, tipo: tp,
-      vence: tp === 'recordatorio' && v ? MM.estadoVenta(v).proximoVenc : null,
+      vence: tp === 'hoy' && v ? MM.estadoVenta(v).proximoVenc : null,
       texto: tp === t ? texto : '', creado: ahora, enviadoPor: sesion.id,
     });
     registrar(t);

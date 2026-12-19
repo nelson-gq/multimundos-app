@@ -7,7 +7,7 @@
   const TIPOS = {
     bienvenida: { titulo: 'Bienvenida', descripcion: 'Al cargar un cliente nuevo' },
     venta: { titulo: 'Venta nueva', descripcion: 'Al cargar una venta: producto y plan' },
-    recordatorio: { titulo: 'Próximo a vencer', descripcion: 'Antes del vencimiento de la cuota' },
+    hoy: { titulo: 'Vence hoy', descripcion: 'Recordar el pago el mismo día del vencimiento' },
     atraso: { titulo: 'Cuota atrasada', descripcion: 'Para cuotas vencidas sin pagar' },
     cobro: { titulo: 'Comprobante de cobro', descripcion: 'Al registrar un cobro' },
   };
@@ -23,9 +23,9 @@
       'Total: {total}\n' +
       'Primer vencimiento: *{proximo_vencimiento}*\n' +
       'Tarjeta N° {nt}',
-    recordatorio:
-      '¡Hola {nombre}! Te recordamos que el *{proximo_vencimiento}* vence la cuota {cuota_numero}/{cuotas} de *{articulo}* por *{monto}*.\n' +
-      'Saldo pendiente: {saldo}. ¡Gracias! — *{empresa}*',
+    hoy:
+      '¡Hola {nombre}! Te recordamos que *hoy* vence la cuota {cuota_numero}/{cuotas} de *{articulo}* por *{monto}*.\n' +
+      'Por favor, acordate de realizar el pago. Si ya abonaste, desestimá este aviso. ¡Gracias! — *{empresa}*',
     atraso:
       'Hola {nombre}, ¿cómo estás? Te escribimos de *{empresa}* porque registramos *{cuotas_atrasadas} cuota(s) atrasada(s)* de *{articulo}* por un total de *{deuda}*.\n' +
       'Podés acercarte o responder este mensaje para regularizar. Si ya abonaste, desestimá este aviso. ¡Gracias!',

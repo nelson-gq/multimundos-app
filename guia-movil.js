@@ -4,6 +4,13 @@
 const Guia = (() => {
   const NOVEDADES = [
     {
+      version: '1.6.0',
+      resumen: 'Cobrá a los que vencen hoy',
+      items: [
+        { icono: '📅', titulo: 'Vencen hoy', texto: 'En tu cartera el filtro «Vencen hoy» muestra solo las cuotas que vencen hoy. En Avisos, la pestaña «Vencen hoy» tiene el botón Recordar con un mensaje de WhatsApp listo (lo podés editar).' },
+      ],
+    },
+    {
       version: '1.5.3',
       resumen: 'Corregí las ventas de tu cartera',
       items: [
