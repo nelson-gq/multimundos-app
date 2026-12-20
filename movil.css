@@ -377,3 +377,11 @@ a { color: inherit; }
   .sem-barras, .sem-ets { gap: 3px; }
 }
 @media (max-width: 760px) { .sem-tabla { max-height: none; } .sem-tabla td, .sem-tabla th { padding-right: 4px; } }
+
+/* Ventas canceladas ocultas (ojito) */
+.nt-vacio { background: var(--surface-2, #eff0f5); color: var(--muted); font-weight: 600; }
+.chip-ojo { display: inline-flex; align-items: center; gap: 6px; }
+.chip-ojo svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.aviso-ocultas { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--surface-2, #eff0f5); color: var(--muted); }
+.aviso-ocultas span { display: inline-flex; align-items: center; gap: 6px; }
+.aviso-ocultas svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.6.0';
+const VERSION_MOVIL = '1.6.1';
 // En el APK (Capacitor) la app corre dentro de Android: los enlaces se abren en sus apps y la huella usa la caja fuerte del celular
 const NATIVO = !!window.Capacitor?.isNativePlatform?.();
 const PLUGIN = (n) => window.Capacitor?.Plugins?.[n];
@@ -68,6 +68,8 @@ const ICONOS = {
   tel: I('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>'),
   mapa: I('<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.5"/>'),
   agregar: I('<path d="M12 5v14M5 12h14"/>'),
+  ojo: I('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>'),
+  ojoNo: I('<path d="M3 3l18 18M10.6 5.1A9.8 9.8 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.7C3.7 8.6 2 12 2 12s3.6 7 10 7c1.7 0 3.2-.4 4.5-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'),
   sync: I('<path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v3.5h3.5M4 13a8 8 0 0 0 14.6 4.5M20 20v-3.5h-3.5"/>'),
   salir: I('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/>'),
   chev: I('<path d="m9 6 6 6-6 6"/>'),
@@ -287,8 +289,16 @@ const ORDEN_ESTADO = { moroso: 0, vencida: 1, proxima: 2, aldia: 3, cancelada: 4
 const badge = (estado) => `<span class="badge b-${estado}">${ESTADOS[estado]}</span>`;
 const planChip = (p) => `<span class="plan plan-${esc(p)}">${esc(p)}</span>`;
 
+// Cliente "liberado": tiene ventas y todas están canceladas. Su NT queda libre y con la próxima venta se le asigna uno nuevo.
+function ntLiberado(c) {
+  const vs = ventasDe(c.id);
+  return vs.length > 0 && vs.every((v) => MM.estadoVenta(v).estado === 'cancelada');
+}
 function resumenCliente(c) {
-  const vs = ventasDe(c.id).map((v) => ({ v, e: MM.estadoVenta(v) }));
+  const todas = ventasDe(c.id).map((v) => ({ v, e: MM.estadoVenta(v) }));
+  const liberado = todas.length > 0 && todas.every((x) => x.e.estado === 'cancelada');
+  const vs = ui.verCanceladas ? todas : todas.filter((x) => x.e.estado !== 'cancelada');
+  const ocultas = todas.length - vs.length;
   const activas = vs.filter((x) => x.e.estado !== 'cancelada');
   const saldo = vs.reduce((s, x) => s + x.e.saldo, 0);
   const deuda = vs.reduce((s, x) => s + x.e.deuda, 0);
@@ -301,7 +311,7 @@ function resumenCliente(c) {
   const proximos = activas.map((x) => x.e.proximoVenc).filter(Boolean).sort();
   const diasAtraso = Math.max(0, ...vs.map((x) => x.e.diasAtraso));
   const cuota = activas.reduce((s, x) => s + (Number(x.v.monto) || 0), 0);
-  return { vs, activas, saldo, deuda, estado, proximoVenc: proximos[0] || null, diasAtraso, cuota };
+  return { vs, activas, saldo, deuda, estado, proximoVenc: proximos[0] || null, diasAtraso, cuota, ocultas, liberado };
 }
 
 function listaCobros({ por, desde, hasta }) {
@@ -345,7 +355,9 @@ const avisoPrevio = ({ clienteId, ventaId, tipo, vence }) =>
 /* =========================================================
    Estado de la pantalla
    ========================================================= */
-const ui = { vista: 'cartera', busqueda: '', filtro: 'todos', ficha: null, semanaOffset: 0, tabMorosos: 'morosos', mostrar: 60 };
+// Ojito de "ventas canceladas": por defecto ocultas (no se borran); la elección se recuerda en este celular
+const verCanceladasGuardado = () => { try { return localStorage.getItem('mm_ver_canceladas') === '1'; } catch { return false; } };
+const ui = { verCanceladas: verCanceladasGuardado(), vista: 'cartera', busqueda: '', filtro: 'todos', ficha: null, semanaOffset: 0, tabMorosos: 'morosos', mostrar: 60 };
 const VISTAS = [
   ['cartera', 'Cartera', ICONOS.cartera],
   ['morosos', 'Avisos', ICONOS.alerta],
@@ -665,7 +677,8 @@ function pintarCartera(cont) {
       <input id="buscar" type="search" placeholder="Buscar por nombre, NT, dirección…" value="${esc(ui.busqueda)}" autocomplete="off" enterkeyhint="search">
     </div>
     ${ui.carteraDe ? `<div class="aviso aviso-ok con-boton"><span>Viendo la cartera de <b>${esc(nombreUsuario(ui.carteraDe))}</b></span><button class="btn btn-sec btn-chico" data-accion="cartera-todos">Ver todos</button></div>` : ''}
-    <div class="chips">${FILTROS.map(([k, t]) => `<button class="chip ${ui.filtro === k ? 'activo' : ''}" data-accion="filtro" data-filtro="${k}">${t}</button>`).join('')}</div>
+    <div class="chips">${FILTROS.map(([k, t]) => `<button class="chip ${ui.filtro === k ? 'activo' : ''}" data-accion="filtro" data-filtro="${k}">${t}</button>`).join('')}
+      <button class="chip chip-ojo ${ui.verCanceladas ? 'activo' : ''}" data-accion="ver-canceladas" aria-label="${ui.verCanceladas ? 'Ocultar ventas canceladas' : 'Mostrar ventas canceladas'}">${ui.verCanceladas ? ICONOS.ojo : ICONOS.ojoNo}<span>${ui.verCanceladas ? 'Con canceladas' : 'Canceladas ocultas'}</span></button></div>
     <div id="lista-clientes"></div>
     ${puedeCargar() ? `<button class="fab" data-accion="nuevo-cliente" aria-label="Agregar cliente">${ICONOS.agregar}<span>Cliente</span></button>` : ''}`;
   const input = $('#buscar');
@@ -682,8 +695,8 @@ function puntajeBusqueda(q) {
   const num = /^\d+$/.test(sinPrefijo) ? sinPrefijo : null;
   const digitos = t.replace(/\D/g, '');
   const palabras = t.split(/\s+/).filter(Boolean);
-  return (c) => {
-    const nt = normalizar(c.nt), nombre = normalizar(c.nombre), dir = normalizar(c.direccion);
+  return (c, r) => {
+    const nt = !ui.verCanceladas && r?.liberado ? '' : normalizar(c.nt), nombre = normalizar(c.nombre), dir = normalizar(c.direccion);
     const arts = normalizar(ventasDe(c.id).map((v) => v.articulo).join(' '));
     if (num && nt === num) return 100;
     if (nt && nt === t) return 100;
@@ -703,7 +716,7 @@ function pintarListaClientes() {
   const q = normalizar(ui.busqueda);
   let filas = clientesVisibles().filter((c) => !ui.carteraDe || c.vendedorId === ui.carteraDe).map((c) => ({ c, r: resumenCliente(c) }));
   const puntaje = puntajeBusqueda(q);
-  if (q) filas = filas.map((x) => ({ ...x, p: puntaje(x.c) })).filter((x) => x.p > 0);
+  if (q) filas = filas.map((x) => ({ ...x, p: puntaje(x.c, x.r) })).filter((x) => x.p > 0);
   if (ui.filtro === 'moroso') filas = filas.filter((x) => x.r.estado === 'moroso');
   else if (ui.filtro === 'hoy') { const hoy = MM.hoy(); filas = filas.filter((x) => x.r.vs.some(({ e }) => e.estado !== 'cancelada' && e.proximoVenc === hoy)); }
   else if (ui.filtro === 'aldia') filas = filas.filter((x) => x.r.estado === 'aldia');
@@ -720,6 +733,11 @@ function pintarListaClientes() {
     ${total > ui.mostrar ? `<button class="btn btn-sec btn-ancho" data-accion="mostrar-mas">Mostrar más (${total - ui.mostrar})</button>` : ''}`;
 }
 
+// Si todas sus ventas están canceladas y se ocultan, el cliente figura sin tarjeta (se le asigna una nueva con su próxima venta)
+function ntHtml(c, r) {
+  if (r.liberado && !ui.verCanceladas) return '<span class="nt nt-vacio" title="Sin tarjeta">—</span>';
+  return `<span class="nt">${esc(c.nt)}</span>`;
+}
 function tarjetaCliente(c, r) {
   let detalle;
   if (r.estado === 'moroso') detalle = `<b class="rojo">Debe ${pesos(r.deuda)}</b> · ${r.diasAtraso} días`;
@@ -728,7 +746,7 @@ function tarjetaCliente(c, r) {
   else detalle = 'Sin ventas';
   return `
     <button class="cliente" data-accion="ficha" data-id="${esc(c.id)}">
-      <span class="nt">${esc(c.nt)}</span>
+      ${ntHtml(c, r)}
       <span class="cliente-txt">
         <b>${esc(c.nombre)}</b>
         <small>${c.direccion ? esc(c.direccion) : '<i>Sin dirección</i>'}${veTodo() ? ` · ${esc(nombreUsuario(c.vendedorId).split(' ')[0])}` : ''}</small>
@@ -754,7 +772,7 @@ function pintarFicha(cont) {
   const r = resumenCliente(c);
   const numeroWA = WA.numeroDe(c);
   $('#cab-izq').innerHTML = `<button class="icono-btn" data-accion="atras" aria-label="Volver">${ICONOS.volver}</button>`;
-  $('#cab-titulo').textContent = `NT ${c.nt}`;
+  $('#cab-titulo').textContent = r.liberado && !ui.verCanceladas ? 'Sin NT' : `NT ${c.nt}`;
   const mapa = c.direccion ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.direccion + ', Tandil')}` : null;
   cont.innerHTML = `
     <section class="ficha-cab">
@@ -778,7 +796,8 @@ function pintarFicha(cont) {
     ${puedeEditarCliente(c) ? `<div class="fila-admin"><button class="btn btn-sec btn-chico" data-accion="editar-cliente" data-cliente="${esc(c.id)}">${ICONOS.editar} ${esAdmin() ? 'Editar cliente / cambiar vendedor' : 'Editar cliente'}</button></div>` : ''}
     <div class="seccion-titulo"><h3>Ventas</h3>
       ${puedeCargar() ? `<button class="btn btn-sec btn-chico" data-accion="nueva-venta" data-cliente="${esc(c.id)}">${ICONOS.agregar} Venta</button>` : ''}</div>
-    ${r.vs.length ? r.vs.map(({ v, e }) => tarjetaVenta(v, e)).join('') : '<div class="vacio">Este cliente todavía no tiene ventas.</div>'}`;
+    ${r.ocultas ? `<div class="aviso aviso-ocultas"><span>${ICONOS.ojoNo} ${r.ocultas === 1 ? '1 venta cancelada oculta' : `${r.ocultas} ventas canceladas ocultas`}</span><button class="btn btn-sec btn-chico" data-accion="ver-canceladas">Mostrar</button></div>` : ''}
+    ${r.vs.length ? r.vs.map(({ v, e }) => tarjetaVenta(v, e)).join('') : `<div class="vacio">${r.liberado ? 'No tiene ventas en curso. Con la próxima venta se le asigna un NT nuevo.' : 'Este cliente todavía no tiene ventas.'}</div>`}`;
 }
 
 function tarjetaVenta(v, e) {
@@ -1062,7 +1081,7 @@ function asignarSinVendedor() {
     ev.preventDefault();
     const id = ev.target.elements.vendedor.value;
     datos.clientes.filter((c) => !c.vendedorId).forEach((c) => {
-      if (deCartera(id).some((x) => String(x.nt) === String(c.nt))) c.nt = String(ntLibre(id));
+      if (ntOcupados(id).some((x) => String(x.nt) === String(c.nt))) c.nt = String(ntLibre(id));
       c.vendedorId = id;
     });
     cerrarHoja(); guardar();
@@ -1674,8 +1693,10 @@ function formWhatsApp({ clienteId, ventaId, tipo, pago } = {}) {
    Alta de cliente
    ========================================================= */
 const deCartera = (vendedorId) => datos.clientes.filter((c) => (c.vendedorId || null) === (vendedorId || null));
+// los NT de clientes con todas las ventas canceladas cuentan como libres
+const ntOcupados = (vendedorId) => deCartera(vendedorId).filter((c) => !ntLiberado(c));
 function ntLibre(vendedorId) {
-  const usados = new Set(deCartera(vendedorId).map((c) => parseInt(c.nt, 10)).filter((n) => !isNaN(n)));
+  const usados = new Set(ntOcupados(vendedorId).map((c) => parseInt(c.nt, 10)).filter((n) => !isNaN(n)));
   let n = 1;
   while (usados.has(n)) n++;
   return n;
@@ -1735,7 +1756,7 @@ function formCliente(clienteId) {
     const dest = f.vendedor.value || null;
     if (!c) { f.nt.value = ntLibre(dest); return; }
     // Al pasar el cliente a otra cartera: si su NT ya está ocupado allá, se sugiere el primero libre
-    const ocupado = deCartera(dest).some((x) => String(x.nt) === String(f.nt.value.trim()) && x.id !== c.id);
+    const ocupado = ntOcupados(dest).some((x) => String(x.nt) === String(f.nt.value.trim()) && x.id !== c.id);
     if (ocupado) { const libre = ntLibre(dest); $('#nt-ayuda', form).innerHTML = `<span class="naranja">El NT ${esc(f.nt.value)} ya está usado en esa cartera: te pusimos el ${libre}.</span>`; f.nt.value = libre; }
   });
   form.addEventListener('submit', (ev) => {
@@ -1746,7 +1767,7 @@ function formCliente(clienteId) {
     if (!/^\d+$/.test(nt) || parseInt(nt, 10) < 1) return mostrarError(form, 'El NT tiene que ser un número entero (por ejemplo 125).', 'nt');
     const ntLimpio = String(parseInt(nt, 10));
     const cartera = esAdmin() ? (f.vendedor.value || null) : sesion.id;
-    const repetido = deCartera(cartera).find((x) => String(x.nt) === ntLimpio && x.id !== c?.id);
+    const repetido = ntOcupados(cartera).find((x) => String(x.nt) === ntLimpio && x.id !== c?.id);
     if (repetido) return mostrarError(form, `El NT ${ntLimpio} ya es de ${repetido.nombre}. Usá otro (el ${ntLibre(cartera)} está libre).`, 'nt');
     if (c) {
       const cambioCartera = (c.vendedorId || null) !== cartera;
@@ -1796,7 +1817,7 @@ function formVenta(clienteId, ventaId) {
   const min = esAdmin() ? MM.sumarMeses(hoy, -36) : MM.sumarDias(hoy, -DIAS_ATRAS_VENDEDOR);
   const hoja = abrirHoja({
     titulo: v ? 'Editar venta' : 'Agregar venta',
-    sub: `${esc(c.nombre)} · NT ${esc(c.nt)}`,
+    sub: `${esc(c.nombre)} · ${!v && ntLiberado(c) ? 'se le asignará un NT nuevo' : 'NT ' + esc(c.nt)}`,
     cuerpo: `
       <form id="f-venta" class="form" autocomplete="off" novalidate>
         <label class="campo"><span>Artículo o producto *</span><input name="articulo" maxlength="80" placeholder="Ej: Ventilador de pie" value="${esc(v?.articulo)}"></label>
@@ -1860,11 +1881,13 @@ function formVenta(clienteId, ventaId) {
       return;
     }
     const id = uid();
+    let ntNuevo = null;
+    if (ntLiberado(c)) { c.nt = String(ntLibre(c.vendedorId)); ntNuevo = c.nt; } // tenía todo cancelado: recibe una tarjeta nueva
     datos.ventas.push({ id, clienteId: c.id, articulo: x.articulo, fecha: x.fecha, plan: x.plan, cuotas: x.cuotas, monto: x.monto, adelanto,
       saldoInicial: total, pagos: [], creado: new Date().toISOString(), cargadoPor: sesion.id });
     cerrarHoja();
     guardar();
-    toast(`Venta cargada: ${x.articulo}${adelanto ? ` · adelanto de ${pesos(adelanto)} sumado a la semana` : ''}`);
+    toast(`Venta cargada: ${x.articulo}${ntNuevo ? ` · NT nuevo: ${ntNuevo}` : ''}${adelanto ? ` · adelanto de ${pesos(adelanto)} sumado a la semana` : ''}`);
     if (configWA().ofrecerAlCargar && WA.numeroDe(c)) setTimeout(() => formWhatsApp({ ventaId: id, tipo: 'venta' }), 250);
   });
 }
@@ -1895,6 +1918,7 @@ const ACCIONES = {
   'semana-modo': (d) => { ui.semanaModo = d.modo; pintar(); },
   vista: (d) => { ui.vista = d.vista; ui.ficha = null; ui.cobrosDe = undefined; if (d.vista !== 'cartera') ui.carteraDe = null; pintar(); window.scrollTo(0, 0); },
   filtro: (d) => { ui.filtro = d.filtro; ui.mostrar = 60; pintar(); },
+  'ver-canceladas': () => { ui.verCanceladas = !ui.verCanceladas; try { localStorage.setItem('mm_ver_canceladas', ui.verCanceladas ? '1' : '0'); } catch { /* sin almacenamiento */ } pintar(); toast(ui.verCanceladas ? 'Mostrando también las ventas canceladas' : 'Ventas canceladas ocultas (no se borraron)'); },
   'mostrar-mas': () => { ui.mostrar += 100; pintarListaClientes(); },
   ficha: (d) => { if (d.id) abrirFicha(d.id); },
   atras: () => { if (history.state?.mm === 'ficha') history.back(); else { ui.ficha = null; pintar(); } },

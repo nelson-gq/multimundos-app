@@ -4,6 +4,14 @@
 const Guia = (() => {
   const NOVEDADES = [
     {
+      version: '1.6.1',
+      resumen: 'Pantalla más limpia: ventas canceladas ocultas',
+      items: [
+        { icono: '👁️', titulo: 'Ocultar lo cancelado', texto: 'Las ventas que quedan canceladas ya no se muestran, pero no se borran. Con el botón del ojito al lado de los filtros las volvés a ver cuando quieras.' },
+        { icono: '🔢', titulo: 'Cliente sin ventas en curso', texto: 'Si todas sus ventas están canceladas, el cliente sigue en la lista como «Sin ventas» y sin número de tarjeta. Cuando le cargues una venta nueva, se le asigna un NT nuevo.' },
+      ],
+    },
+    {
       version: '1.6.0',
       resumen: 'Cobrá a los que vencen hoy',
       items: [
