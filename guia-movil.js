@@ -4,6 +4,14 @@
 const Guia = (() => {
   const NOVEDADES = [
     {
+      version: '1.6.2',
+      resumen: 'Más libertad para corregir y limpiar tu cartera',
+      items: [
+        { icono: '✏️', titulo: 'Editá más cosas de una venta', texto: 'Ahora podés cambiar la fecha y el adelanto de tus ventas, y pasarlas a otro cliente de tu cartera si las cargaste a la persona equivocada. Las cuotas y el monto se cambian solo si la venta todavía no tiene cobros.' },
+        { icono: '🗑️', titulo: 'Eliminar ventas y clientes', texto: 'Podés eliminar tus ventas y los clientes que cargaste vos. Al eliminar, también se borran sus cobros. Pensalo bien antes de confirmar.' },
+      ],
+    },
+    {
       version: '1.6.1',
       resumen: 'Pantalla más limpia: ventas canceladas ocultas',
       items: [

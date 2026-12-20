@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.6.1';
+const VERSION_MOVIL = '1.6.2';
 // En el APK (Capacitor) la app corre dentro de Android: los enlaces se abren en sus apps y la huella usa la caja fuerte del celular
 const NATIVO = !!window.Capacitor?.isNativePlatform?.();
 const PLUGIN = (n) => window.Capacitor?.Plugins?.[n];
@@ -828,7 +828,7 @@ function tarjetaVenta(v, e) {
         </div>` : ''}
       ${puedeEditarVenta(v) ? `<div class="fila-admin">
         <button class="btn btn-sec btn-chico" data-accion="editar-venta" data-venta="${esc(v.id)}">${ICONOS.editar} Editar venta</button>
-        ${esAdmin() ? `<button class="btn btn-peligro-sec btn-chico" data-accion="eliminar-venta" data-venta="${esc(v.id)}">${ICONOS.borrar} Eliminar</button>` : ''}</div>` : ''}
+        ${puedeEliminarVenta(v) ? `<button class="btn btn-peligro-sec btn-chico" data-accion="eliminar-venta" data-venta="${esc(v.id)}">${ICONOS.borrar} Eliminar</button>` : ''}</div>` : ''}
       ${pagos.length ? `
         <details class="pagos" ${esAdmin() ? 'data-admin' : ''}>
           <summary>Cobros (${pagos.length}) · último ${fecha(pagos[0].fecha)}</summary>
@@ -1230,14 +1230,14 @@ function anularPago(ventaId, pagoId) {
 }
 function eliminarVenta(ventaId) {
   const v = buscarVenta(ventaId);
-  if (!esAdmin() || !v) return;
+  if (!puedeEliminarVenta(v)) return;
   if (!confirm(`¿Eliminar la venta "${v.articulo}" y sus ${(v.pagos || []).length} cobro(s)? No se puede deshacer.`)) return;
   datos.ventas = datos.ventas.filter((x) => x.id !== v.id);
   guardar(); pintar(); toast('Venta eliminada');
 }
 function eliminarCliente(clienteId) {
   const c = buscarCliente(clienteId);
-  if (!esAdmin() || !c) return;
+  if (!puedeEliminarCliente(c)) return;
   const n = datos.ventas.filter((v) => v.clienteId === c.id).length;
   if (!confirm(`¿Eliminar a ${c.nombre} (NT ${c.nt})${n ? ` junto con sus ${n} venta(s) y todos sus cobros` : ''}? No se puede deshacer.`)) return;
   datos.ventas = datos.ventas.filter((v) => v.clienteId !== c.id);
@@ -1728,7 +1728,7 @@ function formCliente(clienteId) {
         <label class="campo"><span>NT · número de tarjeta *</span><input name="nt" inputmode="numeric" maxlength="8" value="${c ? esc(c.nt) : ntLibre(cartera0)}"><small class="sub" id="nt-ayuda">${c ? 'Si cambiás de vendedor y el número está ocupado en esa cartera, te sugerimos uno libre.' : 'Sugerido: el primer número libre de la cartera'}</small></label>
         ${c ? '' : '<label class="check"><input type="checkbox" name="seguir" checked> Cargar una venta para este cliente</label>'}
         <div class="error-form" hidden></div>
-        ${c && esAdmin() ? `<button class="btn btn-peligro-sec btn-ancho" type="button" data-accion="eliminar-cliente" data-cliente="${esc(c.id)}">${ICONOS.borrar} Eliminar cliente</button>` : ''}
+        ${c && puedeEliminarCliente(c) ? `<button class="btn btn-peligro-sec btn-ancho" type="button" data-accion="eliminar-cliente" data-cliente="${esc(c.id)}">${ICONOS.borrar} Eliminar cliente</button>` : ''}
       </form>`,
     pie: `<button class="btn btn-primario btn-grande btn-ancho" type="submit" form="f-cliente">${c ? 'Guardar cambios' : 'Guardar cliente'}</button>`,
   });
@@ -1801,6 +1801,9 @@ function formCliente(clienteId) {
 const DIAS_ATRAS_VENDEDOR = 7;
 // El Admin edita cualquier venta. El vendedor, las de su cartera: artículo y plan siempre;
 // cuotas y monto solo si todavía no tiene cobros; la fecha y el adelanto no los puede cambiar.
+// Eliminar: el Admin todo; el vendedor las ventas de su cartera y los clientes que cargó él (los cobros se borran junto con la venta)
+const puedeEliminarCliente = (c) => puedeEditarCliente(c);
+const puedeEliminarVenta = (v) => !!sesion && !!v && (esAdmin() || (sesion.rol === 'vendedor' && buscarCliente(v.clienteId)?.vendedorId === sesion.id));
 const puedeEditarVenta = (v) => !!sesion && !!v && (esAdmin() || (sesion.rol === 'vendedor' && buscarCliente(v.clienteId)?.vendedorId === sesion.id));
 function formVenta(clienteId, ventaId) {
   if (!puedeCargar()) return;
@@ -1808,21 +1811,23 @@ function formVenta(clienteId, ventaId) {
   if (ventaId && (!v || !puedeEditarVenta(v))) return;
   const limitado = !!v && !esAdmin();
   const conPagos = !!v && (v.pagos || []).length > 0;
-  const bloqF = limitado ? 'disabled' : '';
   const bloqM = limitado && conPagos ? 'disabled' : '';
   const c = buscarCliente(v ? v.clienteId : clienteId);
   if (!puedeVerCliente(c)) return;
   const plan0 = v?.plan || 'S';
   const hoy = MM.hoy();
-  const min = esAdmin() ? MM.sumarMeses(hoy, -36) : MM.sumarDias(hoy, -DIAS_ATRAS_VENDEDOR);
+  const min = esAdmin() || v ? MM.sumarMeses(hoy, -36) : MM.sumarDias(hoy, -DIAS_ATRAS_VENDEDOR);
   const hoja = abrirHoja({
     titulo: v ? 'Editar venta' : 'Agregar venta',
     sub: `${esc(c.nombre)} · ${!v && ntLiberado(c) ? 'se le asignará un NT nuevo' : 'NT ' + esc(c.nt)}`,
     cuerpo: `
       <form id="f-venta" class="form" autocomplete="off" novalidate>
+        ${v ? `<label class="campo"><span>Cliente de esta venta</span>
+          <select name="cliente">${deCartera(c.vendedorId).slice().sort((a, b) => ntNum(a.nt) - ntNum(b.nt)).map((x) => `<option value="${esc(x.id)}" ${x.id === c.id ? 'selected' : ''}>NT ${esc(x.nt)} · ${esc(x.nombre)}</option>`).join('')}</select>
+          <small class="sub">Si la cargaron a otro cliente por error, elegí el correcto.</small></label>` : ''}
         <label class="campo"><span>Artículo o producto *</span><input name="articulo" maxlength="80" placeholder="Ej: Ventilador de pie" value="${esc(v?.articulo)}"></label>
-        <label class="campo"><span>Fecha de venta *</span><input name="fecha" type="date" ${bloqF} value="${esc(v?.fecha || hoy)}" max="${hoy}" min="${min}">
-          ${esAdmin() ? '' : `<small class="sub">Hasta ${DIAS_ATRAS_VENDEDOR} días atrás. Para fechas anteriores, pedíselo al Admin.</small>`}</label>
+        <label class="campo"><span>Fecha de venta *</span><input name="fecha" type="date" value="${esc(v?.fecha || hoy)}" max="${hoy}" min="${min}">
+          ${esAdmin() || v ? '' : `<small class="sub">Hasta ${DIAS_ATRAS_VENDEDOR} días atrás. Para fechas anteriores, pedíselo al Admin.</small>`}</label>
         <div class="campo"><span>Plan *</span>
           <div class="planes">${['S', 'Q', 'M'].map((p) => `
             <label class="plan-opcion"><input type="radio" name="plan" value="${p}" ${p === plan0 ? 'checked' : ''}>
@@ -1832,7 +1837,7 @@ function formVenta(clienteId, ventaId) {
           <label class="campo"><span>Cuotas *</span><input name="cuotas" inputmode="numeric" maxlength="3" ${bloqM} value="${esc(v?.cuotas ?? '')}"></label>
           <label class="campo"><span>Monto de cuota *</span><div class="prefijo"><i>$</i><input name="monto" inputmode="decimal" maxlength="12" ${bloqM} value="${esc(v?.monto ?? '')}"></div></label>
         </div>
-        <label class="campo"><span>Adelanto (opcional)</span><div class="prefijo"><i>$</i><input name="adelanto" inputmode="decimal" maxlength="12" ${bloqF} placeholder="0" value="${esc(v?.adelanto || '')}"></div>
+        <label class="campo"><span>Adelanto (opcional)</span><div class="prefijo"><i>$</i><input name="adelanto" inputmode="decimal" maxlength="12" placeholder="0" value="${esc(v?.adelanto || '')}"></div>
           <small class="sub">Lo que deja al comprar. Se suma a lo cobrado ese día y no descuenta cuotas.</small></label>
         <div class="resumen-box" id="resumen-venta"></div>
         <div class="error-form" hidden></div>
@@ -1874,10 +1879,12 @@ function formVenta(clienteId, ventaId) {
     if (v) {
       // Igual que en la PC: se respeta lo que ya se había abonado antes de cargar la venta
       const abonadoAntes = v.saldoInicial != null ? Math.max(0, Math.round((Number(v.monto) * Number(v.cuotas) - Number(v.saldoInicial)) * 100) / 100) : 0;
+      const destino = f.cliente && f.cliente.value !== v.clienteId ? buscarCliente(f.cliente.value) : null;
+      if (destino) { if (!deCartera(c.vendedorId).some((z) => z.id === destino.id)) return mostrarError(form, 'Ese cliente no es de la misma cartera.', 'cliente'); v.clienteId = destino.id; }
       Object.assign(v, { articulo: x.articulo, fecha: x.fecha, plan: x.plan, cuotas: x.cuotas, monto: x.monto, adelanto, saldoInicial: Math.max(0, total - abonadoAntes) });
       cerrarHoja();
       guardar();
-      toast('Venta actualizada');
+      toast(destino ? `Venta pasada a ${destino.nombre} (NT ${destino.nt})` : 'Venta actualizada');
       return;
     }
     const id = uid();

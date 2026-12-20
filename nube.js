@@ -189,13 +189,38 @@
         }
       }
     }
-    // Bajas (solo el Admin borra; en el servidor se marcan como borradas)
+    // Bajas (en el servidor se marcan como borradas). El Admin borra todo. El vendedor puede borrar ventas de su cartera
+    // y los clientes que cargó (el servidor lo controla y borra también sus cobros); un cobro suelto solo si es propio y de la semana abierta.
     let bajas = lista.filter((x) => x.borrar);
     if (bajas.length && !esAdmin) {
-      // Un vendedor solo puede anular cobros propios de la semana abierta: el servidor lo controla.
-      const cobros = bajas.filter((x) => x.tabla === 'pagos');
+      let cobros = bajas.filter((x) => x.tabla === 'pagos');
       bajas = bajas.filter((x) => x.tabla !== 'pagos');
       let rechazo = false;
+      // Los cobros de una venta que se borra los borra el servidor junto con la venta: no se mandan uno por uno
+      const ventasBorradas = new Set(bajas.filter((x) => x.tabla === 'ventas').map((x) => x.id));
+      cobros = cobros.filter((x) => {
+        let vid = null;
+        try { vid = JSON.parse(ctx.sync.base[x.k] || 'null')?.venta_id; } catch { /* sin dato */ }
+        if (vid && ventasBorradas.has(vid)) return false;
+        return true;
+      });
+      for (const tabla of ['ventas', 'clientes']) {
+        const ids = bajas.filter((x) => x.tabla === tabla).map((x) => x.id);
+        for (let i = 0; i < ids.length; i += 100) {
+          const parte = ids.slice(i, i + 100);
+          const { data, error } = await sb.from(tabla).update({ borrado: true }).in('id', parte).select('id');
+          if (error) { if (esErrorDeRed(error)) throw error; if (!faltaTabla(error)) ultimoError = error.message; rechazo = true; parte.forEach((id) => delete ctx.sync.base[tabla + ':' + id]); continue; }
+          const hechos = new Set((data || []).map((r) => r.id));
+          for (const id of parte) {
+            delete ctx.sync.base[tabla + ':' + id];
+            if (!hechos.has(id)) { rechazo = true; ultimoError = `La nube no permitió eliminar ${tabla === 'ventas' ? 'una venta' : 'un cliente'}. Se volvió a cargar.`; }
+          }
+          cambio = true;
+        }
+      }
+      // Los cobros de lo recién borrado ya no están en la base local: se limpian para que no se reintenten
+      for (const x of lista) if (x.borrar && x.tabla === 'pagos' && !cobros.includes(x)) delete ctx.sync.base[x.k];
+      bajas = bajas.filter((x) => x.tabla !== 'ventas' && x.tabla !== 'clientes');
       for (let i = 0; i < cobros.length; i += 100) {
         const parte = cobros.slice(i, i + 100).map((x) => x.id);
         const { data, error } = await sb.from('pagos').update({ borrado: true }).in('id', parte).select('id');
