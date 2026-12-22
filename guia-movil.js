@@ -4,6 +4,15 @@
 const Guia = (() => {
   const NOVEDADES = [
     {
+      version: '1.6.3',
+      resumen: 'Créditos y saldo total por cobrar',
+      items: [
+        { icono: '💰', titulo: 'Saldo total por cobrar', texto: 'Arriba de la lista de clientes ves cuánto falta cobrar en total.' },
+        { icono: '💵', titulo: 'Productos o Créditos', texto: 'Al agregar una venta elegí Producto o Crédito. En los créditos se anota además la plata que se presta.' },
+        { icono: '📒', titulo: 'Pestaña Créditos', texto: 'Muestra el total prestado y a quién.' },
+      ],
+    },
+    {
       version: '1.6.2',
       resumen: 'Más libertad para corregir y limpiar tu cartera',
       items: [

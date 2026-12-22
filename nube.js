@@ -32,15 +32,15 @@
       ['vendedorId', 'vendedor_id'], ['wa', 'wa'], ['creado', 'creado'], ['cargadoPor', 'cargado_por']],
     ventas: [['id', 'id'], ['clienteId', 'cliente_id'], ['articulo', 'articulo'], ['fecha', 'fecha'], ['plan', 'plan'],
       ['cuotas', 'cuotas'], ['monto', 'monto'], ['saldoInicial', 'saldo_inicial'], ['primerVenc', 'primer_venc'],
-      ['adelanto', 'adelanto'], ['creado', 'creado'], ['cargadoPor', 'cargado_por']],
+      ['adelanto', 'adelanto'], ['prestado', 'prestado'], ['creado', 'creado'], ['cargadoPor', 'cargado_por']],
     pagos: [['id', 'id'], ['ventaId', 'venta_id'], ['fecha', 'fecha'], ['monto', 'monto'], ['creado', 'creado'], ['cobradoPor', 'cobrado_por']],
     avisos: [['id', 'id'], ['clienteId', 'cliente_id'], ['ventaId', 'venta_id'], ['tipo', 'tipo'], ['vence', 'vence'], ['texto', 'texto'],
       ['creado', 'creado'], ['enviadoPor', 'enviado_por']],
   };
   const NULABLES = new Set(['vendedor_id', 'primer_venc']); // se mandan aunque estén vacíos (para poder borrarlos)
-  const NUMEROS = new Set(['cuotas', 'monto', 'saldo_inicial', 'adelanto']);
+  const NUMEROS = new Set(['cuotas', 'monto', 'saldo_inicial', 'adelanto', 'prestado']);
   // Columnas nuevas que pueden faltar en la nube (si no se corrió su SQL, se sube sin ellas y nada se bloquea)
-  const OPCIONALES = { ventas: ['adelanto'], clientes: ['wa'] };
+  const OPCIONALES = { ventas: ['adelanto', 'prestado'], clientes: ['wa'] };
   const sinOpcionales = (tabla, fila) => { const r = { ...fila }; for (const c of OPCIONALES[tabla] || []) delete r[c]; return r; };
   const ORDEN = ['clientes', 'ventas', 'pagos', 'avisos']; // al subir: primero el cliente, después la venta, después el cobro
   // Tabla que todavía no existe en la nube (por ejemplo, avisos antes de correr whatsapp.sql): se ignora sin romper nada
@@ -51,7 +51,7 @@
     for (const [l, rem] of MAPA[tabla]) {
       let v = x[l];
       // El adelanto solo viaja si hay (así las bases sin la columna nueva siguen andando)
-      if (rem === 'adelanto' && !(Number(v) > 0)) continue;
+      if ((rem === 'adelanto' || rem === 'prestado') && !(Number(v) > 0)) continue; // ídem el monto prestado de los créditos
       if (rem === 'wa' && !v) continue; // la marca de WhatsApp solo viaja si hay una
       if (v === undefined || v === null) { if (NULABLES.has(rem)) r[rem] = null; continue; }
       if (NUMEROS.has(rem)) v = Number(v);
@@ -105,6 +105,7 @@
       const fv = aRemoto('ventas', v);
       // Si antes tenía adelanto en la nube y ahora no, se manda 0 para borrarlo
       if (fv.adelanto === undefined && /"adelanto":/.test(ctx.sync.base['ventas:' + v.id] || '')) fv.adelanto = 0;
+      if (fv.prestado === undefined && /"prestado":/.test(ctx.sync.base['ventas:' + v.id] || '')) fv.prestado = 0; // dejó de ser crédito
       m.set('ventas:' + v.id, fv);
       for (const p of v.pagos || []) m.set('pagos:' + p.id, aRemoto('pagos', { ...p, ventaId: v.id }));
     }
@@ -152,7 +153,7 @@
     let cambio = false;
     // Si la nube rechazó algo por una columna nueva todavía no creada (adelanto, wa), se reintenta todo lo rechazado:
     // ahora se sube sin esa columna y lo que dependía de eso ya puede seguir.
-    if (Object.values(ctx.sync.rechazados).some((x) => /adelanto|'wa'/i.test(x.error || ''))) { ctx.sync.rechazados = {}; cambio = true; }
+    if (Object.values(ctx.sync.rechazados).some((x) => /adelanto|prestado|'wa'/i.test(x.error || ''))) { ctx.sync.rechazados = {}; cambio = true; }
     for (const tabla of ORDEN) {
       const altas = lista.filter((x) => x.tabla === tabla && !x.borrar);
       for (let i = 0; i < altas.length; i += 200) {
@@ -167,7 +168,7 @@
             if (!r.error) {
               filas.forEach((x) => { if (opc.some((c) => x.fila[c] !== undefined)) x.parcial = true; });
               if (filas.some((x) => x.parcial)) ultimoError = tabla === 'ventas'
-                ? 'Falta correr el SQL del adelanto en Supabase: el adelanto de algunas ventas todavía no se sube a la nube.'
+                ? 'Falta correr el SQL del adelanto o de los créditos en Supabase: esos montos de algunas ventas todavía no se suben a la nube.'
                 : 'Falta correr el SQL de la marca de WhatsApp en Supabase: esa marca todavía no se sube a la nube.';
             }
           }

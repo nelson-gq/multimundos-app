@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.6.2';
+const VERSION_MOVIL = '1.6.3';
 // En el APK (Capacitor) la app corre dentro de Android: los enlaces se abren en sus apps y la huella usa la caja fuerte del celular
 const NATIVO = !!window.Capacitor?.isNativePlatform?.();
 const PLUGIN = (n) => window.Capacitor?.Plugins?.[n];
@@ -362,6 +362,7 @@ const VISTAS = [
   ['cartera', 'Cartera', ICONOS.cartera],
   ['morosos', 'Avisos', ICONOS.alerta],
   ['semana', 'Mi semana', ICONOS.semana],
+  ['creditos', 'Créditos', ICONOS.pesos],
   ['mas', 'Más', ICONOS.menu],
 ];
 // Admin y Visitante: clientes de todos, cobros por vendedor y el equipo
@@ -659,6 +660,7 @@ function pintar() {
   if (ui.vista === 'cartera') pintarCartera(c);
   else if (ui.vista === 'morosos') pintarMorosos(c);
   else if (ui.vista === 'semana') pintarSemana(c);
+  else if (ui.vista === 'creditos') pintarCreditos(c);
   else if (ui.vista === 'cobros' && veTodo()) pintarCobros(c);
   else if (ui.vista === 'equipo' && veTodo()) pintarEquipo(c);
   else pintarMas(c);
@@ -667,6 +669,23 @@ function pintar() {
 /* =========================================================
    Cartera
    ========================================================= */
+// Créditos: cuánto se prestó y a quién (solo control)
+function pintarCreditos(cont) {
+  $('#cab-titulo').textContent = 'Créditos';
+  const ids = new Map(clientesVisibles().map((c) => [c.id, c]));
+  const lista = datos.ventas.filter((x) => Number(x.prestado) > 0 && ids.has(x.clienteId))
+    .sort((a, b) => b.fecha.localeCompare(a.fecha) || (b.creado || '').localeCompare(a.creado || ''));
+  const total = lista.reduce((s, x) => s + Number(x.prestado), 0);
+  cont.innerHTML = `
+    <div class="total-semana"><span>Total prestado</span><b>${pesos(total)}</b><small>${lista.length} crédito${lista.length === 1 ? '' : 's'}</small></div>
+    ${lista.length ? lista.map((x) => { const c = ids.get(x.clienteId); return `
+      <button class="cobro" data-accion="ficha" data-id="${esc(c.id)}">
+        <span class="nt">${esc(c.nt)}</span>
+        <span class="cliente-txt"><b>${esc(c.nombre)}</b><small>${fecha(x.fecha)} · ${esc(x.articulo)}${veTodo() ? ` · ${esc(nombreUsuario(c.vendedorId).split(' ')[0])}` : ''}</small></span>
+        <b>${pesos(x.prestado)}</b>
+      </button>`; }).join('') : '<div class="vacio">Todavía no hay créditos cargados.</div>'}`;
+}
+
 const FILTROS = [['todos', 'Todos'], ['moroso', 'Morosos'], ['hoy', 'Vencen hoy'], ['aldia', 'Al día']];
 function pintarCartera(cont) {
   if (ui.carteraDe && !veTodo()) ui.carteraDe = null;
@@ -728,7 +747,7 @@ function pintarListaClientes() {
     return;
   }
   lista.innerHTML = `
-    <div class="conteo">${total} cliente${total === 1 ? '' : 's'}</div>
+    <div class="conteo">${total} cliente${total === 1 ? '' : 's'} · Saldo por cobrar: <b>${pesos(filas.reduce((s, x) => s + x.r.saldo, 0))}</b></div>
     ${filas.slice(0, ui.mostrar).map(({ c, r }) => tarjetaCliente(c, r)).join('')}
     ${total > ui.mostrar ? `<button class="btn btn-sec btn-ancho" data-accion="mostrar-mas">Mostrar más (${total - ui.mostrar})</button>` : ''}`;
 }
@@ -819,6 +838,7 @@ function tarjetaVenta(v, e) {
         <div><span>Saldo</span><b>${pesos(e.saldo)}</b></div>
       </div>
       ${Number(v.adelanto) > 0 ? `<div class="sub">Adelanto al comprar: <b>${pesos(v.adelanto)}</b></div>` : ''}
+      ${Number(v.prestado) > 0 ? `<div class="sub">Crédito · monto prestado: <b>${pesos(v.prestado)}</b></div>` : ''}
       <div class="progreso"><i style="width:${pct}%"></i></div>
       ${aviso}
       ${e.estado !== 'cancelada' && puedeCargar() ? `
@@ -1431,6 +1451,8 @@ function pintarMas(cont) {
           ${rech.slice(0, 5).map((x) => `<br>· ${describirRechazo(x)}`).join('')}</div>
         <button class="btn btn-peligro btn-ancho" data-accion="descartar-rechazados">Descartar esos cambios</button>` : ''}
     </section>
+    ${veTodo() ? `<section class="tarjeta"><h3>Créditos</h3><p>Cuánto se prestó y a quién.</p>
+      <button class="btn btn-sec btn-ancho" data-accion="ver-creditos">${ICONOS.pesos} Ver créditos</button></section>` : ''}
     ${!instalada() ? `
       <section class="tarjeta">
         <h3>Instalar en el celular</h3>
@@ -1825,6 +1847,11 @@ function formVenta(clienteId, ventaId) {
         ${v ? `<label class="campo"><span>Cliente de esta venta</span>
           <select name="cliente">${deCartera(c.vendedorId).slice().sort((a, b) => ntNum(a.nt) - ntNum(b.nt)).map((x) => `<option value="${esc(x.id)}" ${x.id === c.id ? 'selected' : ''}>NT ${esc(x.nt)} · ${esc(x.nombre)}</option>`).join('')}</select>
           <small class="sub">Si la cargaron a otro cliente por error, elegí el correcto.</small></label>` : ''}
+        <div class="campo"><span>Tipo de venta *</span>
+          <div class="planes" style="grid-template-columns:1fr 1fr">${[['producto', 'Producto'], ['credito', 'Crédito']].map(([k, t]) => `
+            <label class="plan-opcion"><input type="radio" name="tipo" value="${k}" ${(Number(v?.prestado) > 0 ? 'credito' : 'producto') === k ? 'checked' : ''}><span><b>${t}</b></span></label>`).join('')}
+          </div></div>
+        <label class="campo" id="campo-prestado" ${Number(v?.prestado) > 0 ? '' : 'hidden'}><span>Monto a prestar *</span><div class="prefijo"><i>$</i><input name="prestado" inputmode="decimal" maxlength="12" value="${esc(v?.prestado || '')}"></div></label>
         <label class="campo"><span>Artículo o producto *</span><input name="articulo" maxlength="80" placeholder="Ej: Ventilador de pie" value="${esc(v?.articulo)}"></label>
         <label class="campo"><span>Fecha de venta *</span><input name="fecha" type="date" value="${esc(v?.fecha || hoy)}" max="${hoy}" min="${min}">
           ${esAdmin() || v ? '' : `<small class="sub">Hasta ${DIAS_ATRAS_VENDEDOR} días atrás. Para fechas anteriores, pedíselo al Admin.</small>`}</label>
@@ -1851,6 +1878,8 @@ function formVenta(clienteId, ventaId) {
     plan: $('input[name=plan]:checked', form)?.value || 'S',
     cuotas: parseInt(f.cuotas.value, 10), monto: numero(f.monto.value),
     adelanto: f.adelanto.value.trim() ? numero(f.adelanto.value) : 0,
+    credito: form.querySelector('input[name=tipo]:checked')?.value === 'credito',
+    prestado: f.prestado.value.trim() ? numero(f.prestado.value) : 0,
   });
   const actualizar = () => {
     const x = leer();
@@ -1862,6 +1891,12 @@ function formVenta(clienteId, ventaId) {
       <br>Primera cuota: <b>${fechaDia(MM.vencimiento(prueba, 1))}</b> · última: <b>${fecha(MM.vencimiento(prueba, x.cuotas))}</b>`;
   };
   ['cuotas', 'monto', 'fecha', 'adelanto'].forEach((n) => f[n].addEventListener('input', actualizar));
+  $$('input[name=tipo]', form).forEach((r) => r.addEventListener('change', () => {
+    const credito = r.value === 'credito';
+    $('#campo-prestado', form).hidden = !credito;
+    if (credito && !f.articulo.value.trim()) f.articulo.value = 'Crédito';
+    else if (!credito && f.articulo.value.trim() === 'Crédito') f.articulo.value = '';
+  }));
   $$('input[name=plan]', form).forEach((r) => r.addEventListener('change', actualizar));
   actualizar();
   form.addEventListener('submit', (ev) => {
@@ -1874,6 +1909,8 @@ function formVenta(clienteId, ventaId) {
     if (!(x.cuotas >= 1 && x.cuotas <= 520)) return mostrarError(form, 'La cantidad de cuotas tiene que ser entre 1 y 520.', 'cuotas');
     if (!(x.monto > 0)) return mostrarError(form, 'Ingresá el monto de cada cuota.', 'monto');
     if (isNaN(x.adelanto) || x.adelanto < 0) return mostrarError(form, 'El adelanto tiene que ser un monto (o dejalo vacío).', 'adelanto');
+    if (x.credito && !(x.prestado > 0)) return mostrarError(form, 'Ingresá el monto que se presta.', 'prestado');
+    const prestado = x.credito ? Math.round(x.prestado * 100) / 100 : 0;
     const adelanto = Math.round(x.adelanto * 100) / 100;
     const total = Math.round(x.cuotas * x.monto * 100) / 100;
     if (v) {
@@ -1881,7 +1918,8 @@ function formVenta(clienteId, ventaId) {
       const abonadoAntes = v.saldoInicial != null ? Math.max(0, Math.round((Number(v.monto) * Number(v.cuotas) - Number(v.saldoInicial)) * 100) / 100) : 0;
       const destino = f.cliente && f.cliente.value !== v.clienteId ? buscarCliente(f.cliente.value) : null;
       if (destino) { if (!deCartera(c.vendedorId).some((z) => z.id === destino.id)) return mostrarError(form, 'Ese cliente no es de la misma cartera.', 'cliente'); v.clienteId = destino.id; }
-      Object.assign(v, { articulo: x.articulo, fecha: x.fecha, plan: x.plan, cuotas: x.cuotas, monto: x.monto, adelanto, saldoInicial: Math.max(0, total - abonadoAntes) });
+      if (v.primerVenc && v.primerVenc === v.fecha) v.primerVenc = x.fecha;
+      Object.assign(v, { articulo: x.articulo, fecha: x.fecha, plan: x.plan, cuotas: x.cuotas, monto: x.monto, adelanto, prestado, saldoInicial: Math.max(0, total - abonadoAntes) });
       cerrarHoja();
       guardar();
       toast(destino ? `Venta pasada a ${destino.nombre} (NT ${destino.nt})` : 'Venta actualizada');
@@ -1890,7 +1928,7 @@ function formVenta(clienteId, ventaId) {
     const id = uid();
     let ntNuevo = null;
     if (ntLiberado(c)) { c.nt = String(ntLibre(c.vendedorId)); ntNuevo = c.nt; } // tenía todo cancelado: recibe una tarjeta nueva
-    datos.ventas.push({ id, clienteId: c.id, articulo: x.articulo, fecha: x.fecha, plan: x.plan, cuotas: x.cuotas, monto: x.monto, adelanto,
+    datos.ventas.push({ id, clienteId: c.id, articulo: x.articulo, fecha: x.fecha, plan: x.plan, cuotas: x.cuotas, monto: x.monto, adelanto, prestado,
       saldoInicial: total, pagos: [], creado: new Date().toISOString(), cargadoPor: sesion.id });
     cerrarHoja();
     guardar();
@@ -1924,6 +1962,7 @@ const ACCIONES = {
   },
   'semana-modo': (d) => { ui.semanaModo = d.modo; pintar(); },
   vista: (d) => { ui.vista = d.vista; ui.ficha = null; ui.cobrosDe = undefined; if (d.vista !== 'cartera') ui.carteraDe = null; pintar(); window.scrollTo(0, 0); },
+  'ver-creditos': () => { ui.vista = 'creditos'; pintar(); },
   filtro: (d) => { ui.filtro = d.filtro; ui.mostrar = 60; pintar(); },
   'ver-canceladas': () => { ui.verCanceladas = !ui.verCanceladas; try { localStorage.setItem('mm_ver_canceladas', ui.verCanceladas ? '1' : '0'); } catch { /* sin almacenamiento */ } pintar(); toast(ui.verCanceladas ? 'Mostrando también las ventas canceladas' : 'Ventas canceladas ocultas (no se borraron)'); },
   'mostrar-mas': () => { ui.mostrar += 100; pintarListaClientes(); },
