@@ -4,6 +4,15 @@
 const Guia = (() => {
   const NOVEDADES = [
     {
+      version: '1.6.4',
+      resumen: 'Mi semana más completa',
+      items: [
+        { icono: '🕖', titulo: 'Desde el cierre del lunes', texto: 'La semana muestra también lo cobrado el lunes después de la hora de cierre.' },
+        { icono: '🔽', titulo: 'Lo último primero', texto: 'Los cobros se ordenan del más nuevo al más viejo.' },
+        { icono: '🧾', titulo: 'Recibo a mano', texto: 'Cada cobro tiene su botón Recibo, por si no lo mandaste en el momento.' },
+      ],
+    },
+    {
       version: '1.6.3',
       resumen: 'Créditos y saldo total por cobrar',
       items: [

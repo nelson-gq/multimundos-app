@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.6.3';
+const VERSION_MOVIL = '1.6.4';
 // En el APK (Capacitor) la app corre dentro de Android: los enlaces se abren en sus apps y la huella usa la caja fuerte del celular
 const NATIVO = !!window.Capacitor?.isNativePlatform?.();
 const PLUGIN = (n) => window.Capacitor?.Plugins?.[n];
@@ -327,7 +327,7 @@ function listaCobros({ por, desde, hasta }) {
     // El adelanto cuenta como cobrado el día de la venta (no reduce las cuotas)
     const ad = Number(v.adelanto) || 0;
     const quien = v.cargadoPor || null;
-    if (ad > 0 && !(por !== undefined && quien !== por) && !(desde && v.fecha < desde) && !(hasta && v.fecha > hasta)) {
+    if (ad > 0 && !(por !== undefined && quien !== por) && !(desde && MM.fechaEfectiva(v.fecha, v.creado) < desde) && !(hasta && MM.fechaEfectiva(v.fecha, v.creado) > hasta)) {
       out.push({ p: { id: 'adelanto-' + v.id, fecha: v.fecha, monto: ad, creado: v.creado, cobradoPor: quien, adelanto: true }, v, c: buscarCliente(v.clienteId) });
     }
   }
@@ -951,20 +951,25 @@ function pintarSemana(cont) {
     </div>
     <div class="total-semana"><span>Cobrado por mí</span><b>${pesos(total)}</b><small>${cobros.length} cobro${cobros.length === 1 ? '' : 's'}</small></div>
     ${cobros.length ? [...porDia.entries()].map(([dia, lista]) => `
-      <div class="dia-cab"><span>${fechaDia(dia)}</span><b>${pesos(sumar(lista))}</b></div>
+      <div class="dia-cab"><span style="text-transform:none">${mayus(fechaDia(dia))}${!MM.horaCierre() ? '' : dia < sem.inicio ? ' · desde las ' + MM.horaCierre() : dia === sem.fin ? ' · hasta las ' + MM.horaCierre() : ''}</span><b>${pesos(sumar(lista))}</b></div>
       ${lista.map(({ p, v, c }) => `
-        <button class="cobro" data-accion="ficha" data-id="${esc(c?.id || '')}">
+        <div class="cobro-fila"><button class="cobro" data-accion="ficha" data-id="${esc(c?.id || '')}">
           <span class="nt">${esc(c?.nt ?? '?')}</span>
           <span class="cliente-txt"><b>${esc(c?.nombre || 'Cliente borrado')}</b><small>${esc(v.articulo)} · ${hora(p.creado)}</small></span>
           <b>${pesos(p.monto)}</b>
-        </button>`).join('')}`).join('') : '<div class="vacio">No hay cobros tuyos en esta semana.</div>'}`;
+        </button>${p.adelanto ? '' : `<button class="btn btn-sec btn-chico" data-accion="recibo" data-venta="${esc(v.id)}" data-pago="${esc(p.id)}">Recibo</button>`}</div>`).join('')}`).join('') : '<div class="vacio">No hay cobros tuyos en esta semana.</div>'}`;
 }
 
 /* =========================================================
    Cobros por vendedor (Admin y Visitante)
    ========================================================= */
 const mayus = (t) => t.charAt(0).toUpperCase() + t.slice(1);
-const textoSemana = (s) => `${mayus(MM.nombreDia(s.inicio))} ${fechaCorta(s.inicio)} al ${MM.nombreDia(s.fin)} ${fecha(s.fin)}`;
+// Con cierre antes de medianoche la semana arranca el día del cierre anterior, a esa hora
+const textoSemana = (s) => {
+  const h = MM.horaCierre();
+  const ini = h ? MM.sumarDias(s.inicio, -1) : s.inicio;
+  return `${mayus(MM.nombreDia(ini))} ${fechaCorta(ini)}${h ? ' ' + h : ''} al ${MM.nombreDia(s.fin)} ${fecha(s.fin)}${h ? ' ' + h : ''}`;
+};
 function cobradores() {
   const ids = new Map();
   datos.usuarios.filter((u) => u.rol === 'vendedor').forEach((u) => ids.set(u.id, u));

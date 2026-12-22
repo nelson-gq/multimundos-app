@@ -385,3 +385,8 @@ a { color: inherit; }
 .aviso-ocultas { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--surface-2, #eff0f5); color: var(--muted); }
 .aviso-ocultas span { display: inline-flex; align-items: center; gap: 6px; }
 .aviso-ocultas svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Cobros de la semana con su botón Recibo al lado */
+.cobro-fila { display: flex; align-items: stretch; gap: 6px; }
+.cobro-fila > .cobro { flex: 1; min-width: 0; }
+.cobro-fila > .btn { flex-shrink: 0; align-self: center; }

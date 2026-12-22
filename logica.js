@@ -58,6 +58,8 @@
     return { dia: CIERRE.dia, hora: CIERRE.hora };
   }
   const textoCierre = () => DIAS[CIERRE.dia] + ' a las ' + CIERRE.hora;
+  // Hora de cierre solo si corta el día (con 23:59 el día del cierre entra entero en su semana)
+  const horaCierre = () => (CIERRE.min < 1439 ? CIERRE.hora : null);
   const nombreDia = (fecha) => DIAS[aFecha(fecha).getDay()];
 
   // Semana de cobro que contiene una fecha: empieza el día después del cierre y termina el día del cierre
@@ -184,7 +186,7 @@
     };
   }
 
-  const MM = { DIAS, configurarCierre, textoCierre, nombreDia, fechaEfectiva, semanaActual, cobroEnSemanaAbierta, PLANES, hoy, sumarDias, sumarMeses, diasEntre, vencimiento, ultimoCierre, semana, resumenSemanas, estadoVenta, leerNumero, aFecha, aTexto };
+  const MM = { DIAS, configurarCierre, textoCierre, horaCierre, nombreDia, fechaEfectiva, semanaActual, cobroEnSemanaAbierta, PLANES, hoy, sumarDias, sumarMeses, diasEntre, vencimiento, ultimoCierre, semana, resumenSemanas, estadoVenta, leerNumero, aFecha, aTexto };
   if (typeof module !== 'undefined' && module.exports) module.exports = MM;
   else global.MM = MM;
 })(typeof window !== 'undefined' ? window : globalThis);
