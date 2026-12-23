@@ -36,13 +36,15 @@
     pagos: [['id', 'id'], ['ventaId', 'venta_id'], ['fecha', 'fecha'], ['monto', 'monto'], ['creado', 'creado'], ['cobradoPor', 'cobrado_por']],
     avisos: [['id', 'id'], ['clienteId', 'cliente_id'], ['ventaId', 'venta_id'], ['tipo', 'tipo'], ['vence', 'vence'], ['texto', 'texto'],
       ['creado', 'creado'], ['enviadoPor', 'enviado_por']],
+    gastos: [['id', 'id'], ['motivo', 'motivo'], ['monto', 'monto'], ['fecha', 'fecha'], ['creado', 'creado'], ['usuarioId', 'usuario_id']],
   };
   const NULABLES = new Set(['vendedor_id', 'primer_venc']); // se mandan aunque estén vacíos (para poder borrarlos)
   const NUMEROS = new Set(['cuotas', 'monto', 'saldo_inicial', 'adelanto', 'prestado']);
   // Columnas nuevas que pueden faltar en la nube (si no se corrió su SQL, se sube sin ellas y nada se bloquea)
   const OPCIONALES = { ventas: ['adelanto', 'prestado'], clientes: ['wa'] };
   const sinOpcionales = (tabla, fila) => { const r = { ...fila }; for (const c of OPCIONALES[tabla] || []) delete r[c]; return r; };
-  const ORDEN = ['clientes', 'ventas', 'pagos', 'avisos']; // al subir: primero el cliente, después la venta, después el cobro
+  const ORDEN = ['clientes', 'ventas', 'pagos', 'avisos', 'gastos'];
+  const POSTERIORES = new Set(['avisos', 'gastos']); // tablas que pueden no estar en la nube o en una copia vieja // al subir: primero el cliente, después la venta, después el cobro
   // Tabla que todavía no existe en la nube (por ejemplo, avisos antes de correr whatsapp.sql): se ignora sin romper nada
   const faltaTabla = (e) => e?.code === 'PGRST205' || e?.code === '42P01' || /Could not find the table|does not exist/i.test(e?.message || '');
 
@@ -110,6 +112,7 @@
       for (const p of v.pagos || []) m.set('pagos:' + p.id, aRemoto('pagos', { ...p, ventaId: v.id }));
     }
     for (const a of ctx.datos.avisos || []) m.set('avisos:' + a.id, aRemoto('avisos', a));
+    for (const g of ctx.datos.gastos || []) m.set('gastos:' + g.id, aRemoto('gastos', g));
     return m;
   }
 
@@ -205,7 +208,7 @@
         if (vid && ventasBorradas.has(vid)) return false;
         return true;
       });
-      for (const tabla of ['ventas', 'clientes']) {
+      for (const tabla of ['ventas', 'clientes', 'gastos']) {
         const ids = bajas.filter((x) => x.tabla === tabla).map((x) => x.id);
         for (let i = 0; i < ids.length; i += 100) {
           const parte = ids.slice(i, i + 100);
@@ -214,14 +217,14 @@
           const hechos = new Set((data || []).map((r) => r.id));
           for (const id of parte) {
             delete ctx.sync.base[tabla + ':' + id];
-            if (!hechos.has(id)) { rechazo = true; ultimoError = `La nube no permitió eliminar ${tabla === 'ventas' ? 'una venta' : 'un cliente'}. Se volvió a cargar.`; }
+            if (!hechos.has(id)) { rechazo = true; ultimoError = `La nube no permitió eliminar ${tabla === 'ventas' ? 'una venta' : tabla === 'gastos' ? 'un gasto' : 'un cliente'}. Se volvió a cargar.`; }
           }
           cambio = true;
         }
       }
       // Los cobros de lo recién borrado ya no están en la base local: se limpian para que no se reintenten
       for (const x of lista) if (x.borrar && x.tabla === 'pagos' && !cobros.includes(x)) delete ctx.sync.base[x.k];
-      bajas = bajas.filter((x) => x.tabla !== 'ventas' && x.tabla !== 'clientes');
+      bajas = bajas.filter((x) => x.tabla !== 'ventas' && x.tabla !== 'clientes' && x.tabla !== 'gastos');
       for (let i = 0; i < cobros.length; i += 100) {
         const parte = cobros.slice(i, i + 100).map((x) => x.id);
         const { data, error } = await sb.from('pagos').update({ borrado: true }).in('id', parte).select('id');
@@ -285,6 +288,8 @@
         d.ventas = d.ventas.filter((x) => x.id !== r.id);
       } else if (tabla === 'avisos') {
         d.avisos = (d.avisos || []).filter((x) => x.id !== r.id);
+      } else if (tabla === 'gastos') {
+        d.gastos = (d.gastos || []).filter((x) => x.id !== r.id);
       } else {
         for (const v of d.ventas) v.pagos = (v.pagos || []).filter((p) => p.id !== r.id);
         delete ctx.sync.huerfanos[r.id];
@@ -306,6 +311,10 @@
       d.avisos = d.avisos || [];
       const i = d.avisos.findIndex((x) => x.id === r.id);
       if (i >= 0) Object.assign(d.avisos[i], local); else d.avisos.push(local);
+    } else if (tabla === 'gastos') {
+      d.gastos = d.gastos || [];
+      const i = d.gastos.findIndex((x) => x.id === r.id);
+      if (i >= 0) Object.assign(d.gastos[i], local); else d.gastos.push(local);
     } else {
       const v = d.ventas.find((x) => x.id === local.ventaId);
       if (!v) { ctx.sync.huerfanos[r.id] = r; return; } // llegó antes que su venta
@@ -697,6 +706,7 @@
       const guardado = r.datos;
       ctx.datos = guardado?.datos || { clientes: [], ventas: [], usuarios: [] };
       ctx.datos.avisos = ctx.datos.avisos || [];
+      ctx.datos.gastos = ctx.datos.gastos || [];
       ctx.datos.config = ctx.datos.config || {};
       chatLocal();
       ctx.sync = { ...syncVacio(), ...(guardado?.sync || {}) };
@@ -734,7 +744,7 @@
 
     // Foto de lo que hay hoy (en el mismo formato que una copia), para poder volver atrás tras restaurar
     instantanea() {
-      const tablas = { clientes: [], ventas: [], pagos: [], avisos: [], configuracion: [], perfiles: [] };
+      const tablas = { clientes: [], ventas: [], pagos: [], avisos: [], gastos: [], configuracion: [], perfiles: [] };
       for (const [k, fila] of filasLocales()) tablas[k.split(':')[0]].push({ ...fila, borrado: false });
       const wa = ctx.datos.config?.whatsapp;
       if (wa !== undefined) tablas.configuracion.push({ clave: 'whatsapp', valor: wa });
@@ -749,15 +759,16 @@
       if (!ctx || ctx.perfil.rol !== 'admin') return { error: 'Solo el Admin puede restaurar copias.' };
       if (!conSesionNube) return { error: 'Se necesita conexión a internet para esto.' };
       const t = copia?.tablas;
-      if (!t || !ORDEN.every((x) => Array.isArray(t[x] || (x === 'avisos' ? [] : null)))) return { error: 'La copia no tiene el formato esperado.' };
+      if (!t || !ORDEN.every((x) => Array.isArray(t[x] || (POSTERIORES.has(x) ? [] : null)))) return { error: 'La copia no tiene el formato esperado.' };
       try {
         const resumen = {};
         for (const tabla of ORDEN) {
+          if (tabla === 'gastos' && !t.gastos) continue; // copia anterior a la pestaña Gastos: no se tocan
           const enCopia = new Map((t[tabla] || []).map((r) => [r.id, r]));
           const ahora = new Map();
           for (let i = 0; ; i += 1000) {
             const { data, error } = await sb.from(tabla).select('id, borrado').order('id').range(i, i + 999);
-            if (error) { if (tabla === 'avisos' && faltaTabla(error)) break; throw error; }
+            if (error) { if (POSTERIORES.has(tabla) && faltaTabla(error)) break; throw error; }
             data.forEach((r) => ahora.set(r.id, r.borrado));
             if (data.length < 1000) break;
           }
@@ -780,6 +791,7 @@
       const t = copia?.tablas || {};
       try {
         for (const tabla of ORDEN) {
+          if (tabla === 'gastos' && !t.gastos) continue;
           const filas = (t[tabla] || []);
           const cols = Nube._columnasCopia(tabla);
           progreso?.(tabla);
@@ -787,14 +799,14 @@
           for (let i = 0; i < filas.length; i += 200) {
             const lote = filas.slice(i, i + 200).map((r) => { const o = {}; for (const c of cols) if (r[c] !== undefined) o[c] = NUMEROS.has(c) && r[c] !== null ? Number(r[c]) : r[c]; return o; });
             const { error } = await sb.from(tabla).upsert(lote, { onConflict: 'id' });
-            if (error) { if (tabla === 'avisos' && faltaTabla(error)) break; throw error; }
+            if (error) { if (POSTERIORES.has(tabla) && faltaTabla(error)) break; throw error; }
           }
           // 2) Lo que hoy está vigente y la copia no tiene, se marca como borrado
           const enCopia = new Set(filas.map((r) => r.id));
           const sobran = [];
           for (let i = 0; ; i += 1000) {
             const { data, error } = await sb.from(tabla).select('id').eq('borrado', false).order('id').range(i, i + 999);
-            if (error) { if (tabla === 'avisos' && faltaTabla(error)) break; throw error; }
+            if (error) { if (POSTERIORES.has(tabla) && faltaTabla(error)) break; throw error; }
             data.forEach((r) => { if (!enCopia.has(r.id)) sobran.push(r.id); });
             if (data.length < 1000) break;
           }
@@ -833,6 +845,7 @@
           d.ventas.filter((v) => v.id === id).forEach(olvidarVenta);
           d.ventas = d.ventas.filter((x) => x.id !== id);
         } else if (tabla === 'avisos') d.avisos = (d.avisos || []).filter((x) => x.id !== id);
+        else if (tabla === 'gastos') d.gastos = (d.gastos || []).filter((x) => x.id !== id);
         else d.ventas.forEach((v) => { v.pagos = (v.pagos || []).filter((p) => p.id !== id); });
       }
       // Se descarta la versión local de esos registros y se vuelve a bajar todo lo del servidor

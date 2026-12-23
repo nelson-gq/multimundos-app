@@ -186,7 +186,21 @@
     };
   }
 
-  const MM = { DIAS, configurarCierre, textoCierre, horaCierre, nombreDia, fechaEfectiva, semanaActual, cobroEnSemanaAbierta, PLANES, hoy, sumarDias, sumarMeses, diasEntre, vencimiento, ultimoCierre, semana, resumenSemanas, estadoVenta, leerNumero, aFecha, aTexto };
+  // Texto presentable: "ana isabella quiroga" -> "Ana Isabella Quiroga", "bicicleta rodado 29" -> "Bicicleta Rodado 29"
+  const EN_MINUSCULA = new Set(['de', 'del', 'la', 'las', 'los', 'el', 'y', 'e', 'o', 'u', 'para', 'con', 'sin', 'en', 'por', 'a', 'al', 'un', 'una', 'cm', 'mm', 'kg', 'mts', 'lts']);
+  const ESCRITAS_ASI = { tv: 'TV', led: 'LED', lcd: 'LCD', hd: 'HD', dni: 'DNI', gb: 'GB', usb: 'USB', jbl: 'JBL', lg: 'LG', ps4: 'PS4', ps5: 'PS5', iphone: 'iPhone', 's/n': 'S/N' };
+  function presentable(texto) {
+    const palabras = String(texto || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('es-AR').split(' ');
+    return palabras.map((p, i) => {
+      if (ESCRITAS_ASI[p]) return ESCRITAS_ASI[p];
+      if (/^\d/.test(p)) return /^\d+(gb|tb|k)$/.test(p) ? p.toUpperCase() : p;
+      // "de", "para"... quedan en minúscula salvo al principio; una letra final es parte de la dirección ("dpto A")
+      if (i > 0 && EN_MINUSCULA.has(p) && !(p.length === 1 && i === palabras.length - 1)) return p;
+      return p.replace(/(^|[-/(.'"¿¡])(\p{L})/gu, (_, antes, letra) => antes + letra.toLocaleUpperCase('es-AR'));
+    }).join(' ');
+  }
+
+  const MM = { presentable, DIAS, configurarCierre, textoCierre, horaCierre, nombreDia, fechaEfectiva, semanaActual, cobroEnSemanaAbierta, PLANES, hoy, sumarDias, sumarMeses, diasEntre, vencimiento, ultimoCierre, semana, resumenSemanas, estadoVenta, leerNumero, aFecha, aTexto };
   if (typeof module !== 'undefined' && module.exports) module.exports = MM;
   else global.MM = MM;
 })(typeof window !== 'undefined' ? window : globalThis);

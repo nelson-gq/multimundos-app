@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.6.4';
+const VERSION_MOVIL = '1.7.0';
 // En el APK (Capacitor) la app corre dentro de Android: los enlaces se abren en sus apps y la huella usa la caja fuerte del celular
 const NATIVO = !!window.Capacitor?.isNativePlatform?.();
 const PLUGIN = (n) => window.Capacitor?.Plugins?.[n];
@@ -94,6 +94,7 @@ function normalizarDatos(d) {
   d.ventas = Array.isArray(d.ventas) ? d.ventas : [];
   d.usuarios = Array.isArray(d.usuarios) ? d.usuarios : [];
   d.avisos = Array.isArray(d.avisos) ? d.avisos : [];
+  d.gastos = Array.isArray(d.gastos) ? d.gastos : [];
   d.config = d.config && typeof d.config === 'object' ? d.config : {};
   d.ventas.forEach((v) => { v.pagos = Array.isArray(v.pagos) ? v.pagos : []; });
   return d;
@@ -363,6 +364,7 @@ const VISTAS = [
   ['morosos', 'Avisos', ICONOS.alerta],
   ['semana', 'Mi semana', ICONOS.semana],
   ['creditos', 'Créditos', ICONOS.pesos],
+  ['gastos', 'Gastos', ICONOS.bolsa],
   ['mas', 'Más', ICONOS.menu],
 ];
 // Admin y Visitante: clientes de todos, cobros por vendedor y el equipo
@@ -661,6 +663,7 @@ function pintar() {
   else if (ui.vista === 'morosos') pintarMorosos(c);
   else if (ui.vista === 'semana') pintarSemana(c);
   else if (ui.vista === 'creditos') pintarCreditos(c);
+  else if (ui.vista === 'gastos' && !esVisitante()) pintarGastos(c);
   else if (ui.vista === 'cobros' && veTodo()) pintarCobros(c);
   else if (ui.vista === 'equipo' && veTodo()) pintarEquipo(c);
   else pintarMas(c);
@@ -684,6 +687,39 @@ function pintarCreditos(cont) {
         <span class="cliente-txt"><b>${esc(c.nombre)}</b><small>${fecha(x.fecha)} · ${esc(x.articulo)}${veTodo() ? ` · ${esc(nombreUsuario(c.vendedorId).split(' ')[0])}` : ''}</small></span>
         <b>${pesos(x.prestado)}</b>
       </button>`; }).join('') : '<div class="vacio">Todavía no hay créditos cargados.</div>'}`;
+}
+
+// Gastos: control aparte, con las mismas semanas que los cobros
+const gastosDe = (id) => datos.gastos.filter((g) => g.usuarioId === id);
+const gastosViendo = () => (esAdmin() && ui.gastosDe ? ui.gastosDe : sesion.id);
+function pintarGastos(cont) {
+  const de = gastosViendo();
+  const propio = de === sesion.id;
+  ui.gastoBorrador = ui.gastoBorrador || {};
+  $('#cab-titulo').textContent = propio ? 'Mis gastos' : `Gastos de ${nombreUsuario(de).split(' ')[0]}`;
+  cont.innerHTML = `
+    ${esAdmin() ? `<label class="sem-barra-sel">Ver <select id="gastos-de"><option value="">Mis gastos</option>${vendedores().map((u) => `<option value="${esc(u.id)}" ${de === u.id ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}</select></label>` : ''}
+    ${htmlGastos(gastosDe(de), { propio, atrib: 'data-accion', borrador: ui.gastoBorrador })}`;
+  $('#gastos-de', cont)?.addEventListener('change', (ev) => { ui.gastosDe = ev.target.value; pintar(); });
+  ligarGasto(cont, ui.gastoBorrador, async ({ motivo, monto }) => {
+    datos.gastos.push({ id: uid(), motivo, monto, fecha: MM.hoy(), creado: new Date().toISOString(), usuarioId: sesion.id });
+    document.activeElement?.blur();
+    pintar();
+    await guardar();
+    toast(`Gasto guardado: ${motivo} ${pesos(monto)}`);
+  });
+}
+function verGastosSemana(inicio) {
+  const d = detalleGastos(gastosDe(gastosViendo()), inicio);
+  abrirHoja({ titulo: d.titulo, cuerpo: `<div class="sub">${d.sub}</div>${d.cuerpo}` });
+}
+async function borrarGasto(id) {
+  const g = datos.gastos.find((x) => x.id === id);
+  if (!g || g.usuarioId !== sesion.id) return;
+  if (!confirm(`¿Borrar el gasto "${g.motivo}" de ${pesos(g.monto)}?`)) return;
+  datos.gastos = datos.gastos.filter((x) => x.id !== id);
+  pintar();
+  await guardar();
 }
 
 const FILTROS = [['todos', 'Todos'], ['moroso', 'Morosos'], ['hoy', 'Vencen hoy'], ['aldia', 'Al día']];
@@ -1149,7 +1185,7 @@ function formUsuario(id) {
   });
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const nombre = f.nombre.value.trim().replace(/\s+/g, ' ');
+    const nombre = MM.presentable(f.nombre.value);
     const usuario = u ? u.usuario : f.usuario.value.trim().toLowerCase();
     const rol = yo ? u.rol : f.rol.value;
     const clave = f.clave.value;
@@ -1458,6 +1494,8 @@ function pintarMas(cont) {
     </section>
     ${veTodo() ? `<section class="tarjeta"><h3>Créditos</h3><p>Cuánto se prestó y a quién.</p>
       <button class="btn btn-sec btn-ancho" data-accion="ver-creditos">${ICONOS.pesos} Ver créditos</button></section>` : ''}
+    ${esAdmin() ? `<section class="tarjeta"><h3>Gastos</h3><p>Tus gastos y los de cada vendedor.</p>
+      <button class="btn btn-sec btn-ancho" data-accion="ver-gastos">${ICONOS.bolsa} Ver gastos</button></section>` : ''}
     ${!instalada() ? `
       <section class="tarjeta">
         <h3>Instalar en el celular</h3>
@@ -1798,7 +1836,7 @@ function formCliente(clienteId) {
     if (repetido) return mostrarError(form, `El NT ${ntLimpio} ya es de ${repetido.nombre}. Usá otro (el ${ntLibre(cartera)} está libre).`, 'nt');
     if (c) {
       const cambioCartera = (c.vendedorId || null) !== cartera;
-      Object.assign(c, { nombre, nt: ntLimpio, direccion: f.direccion.value.trim(), telefono: f.telefono.value.trim(), wa: f.telefono.value.trim() ? f.wa.value : '', vendedorId: cartera });
+      Object.assign(c, { nombre: MM.presentable(nombre), nt: ntLimpio, direccion: MM.presentable(f.direccion.value), telefono: f.telefono.value.trim(), wa: f.telefono.value.trim() ? f.wa.value : '', vendedorId: cartera });
       cerrarHoja();
       guardar();
       toast(cambioCartera ? `Cliente pasado a la cartera de ${cartera ? nombreUsuario(cartera) : 'nadie (sin vendedor)'}` : 'Cliente actualizado');
@@ -1806,7 +1844,7 @@ function formCliente(clienteId) {
     }
     const id = uid();
     datos.clientes.push({
-      id, nombre, nt: ntLimpio, direccion: f.direccion.value.trim(), telefono: f.telefono.value.trim(), wa: f.telefono.value.trim() ? f.wa.value : '',
+      id, nombre: MM.presentable(nombre), nt: ntLimpio, direccion: MM.presentable(f.direccion.value), telefono: f.telefono.value.trim(), wa: f.telefono.value.trim() ? f.wa.value : '',
       vendedorId: cartera, creado: new Date().toISOString(), cargadoPor: sesion.id,
     });
     const seguir = f.seguir.checked;
@@ -1879,7 +1917,7 @@ function formVenta(clienteId, ventaId) {
   const form = $('#f-venta', hoja);
   const f = form.elements;
   const leer = () => ({
-    articulo: f.articulo.value.trim(), fecha: f.fecha.value,
+    articulo: MM.presentable(f.articulo.value), fecha: f.fecha.value,
     plan: $('input[name=plan]:checked', form)?.value || 'S',
     cuotas: parseInt(f.cuotas.value, 10), monto: numero(f.monto.value),
     adelanto: f.adelanto.value.trim() ? numero(f.adelanto.value) : 0,
@@ -1968,6 +2006,9 @@ const ACCIONES = {
   'semana-modo': (d) => { ui.semanaModo = d.modo; pintar(); },
   vista: (d) => { ui.vista = d.vista; ui.ficha = null; ui.cobrosDe = undefined; if (d.vista !== 'cartera') ui.carteraDe = null; pintar(); window.scrollTo(0, 0); },
   'ver-creditos': () => { ui.vista = 'creditos'; pintar(); },
+  'ver-gastos': () => { ui.vista = 'gastos'; pintar(); },
+  'gastos-semana': (d) => verGastosSemana(d.inicio),
+  'borrar-gasto': (d) => borrarGasto(d.id),
   filtro: (d) => { ui.filtro = d.filtro; ui.mostrar = 60; pintar(); },
   'ver-canceladas': () => { ui.verCanceladas = !ui.verCanceladas; try { localStorage.setItem('mm_ver_canceladas', ui.verCanceladas ? '1' : '0'); } catch { /* sin almacenamiento */ } pintar(); toast(ui.verCanceladas ? 'Mostrando también las ventas canceladas' : 'Ventas canceladas ocultas (no se borraron)'); },
   'mostrar-mas': () => { ui.mostrar += 100; pintarListaClientes(); },

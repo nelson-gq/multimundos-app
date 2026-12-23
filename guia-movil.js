@@ -4,6 +4,14 @@
 const Guia = (() => {
   const NOVEDADES = [
     {
+      version: '1.7.0',
+      resumen: 'Gastos y textos prolijos',
+      items: [
+        { icono: '🧾', titulo: 'Pestaña Gastos', texto: 'Anotá en qué gastás y cuánto. Se agrupa por semana, con el mismo cierre que los cobros. Tocá una semana anterior para ver el detalle.' },
+        { icono: '🔠', titulo: 'Mayúsculas solas', texto: 'Nombres, direcciones, artículos y gastos se guardan con mayúsculas prolijas aunque los escribas en minúscula.' },
+      ],
+    },
+    {
       version: '1.6.4',
       resumen: 'Mi semana más completa',
       items: [

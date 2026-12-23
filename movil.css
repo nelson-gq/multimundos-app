@@ -390,3 +390,29 @@ a { color: inherit; }
 .cobro-fila { display: flex; align-items: stretch; gap: 6px; }
 .cobro-fila > .cobro { flex: 1; min-width: 0; }
 .cobro-fila > .btn { flex-shrink: 0; align-self: center; }
+
+/* Gastos */
+.gasto-rango { margin: 0 0 10px; }
+.gasto-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 12px; }
+.gasto-campo { flex: 1 1 120px; display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.gasto-campo-motivo { flex: 3 1 220px; }
+.gasto-campo input { box-sizing: border-box; width: 100%; height: 42px; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; font-weight: 500; }
+.gasto-form .btn { height: 42px; }
+.gasto-error { flex-basis: 100%; color: var(--danger); font-size: 13px; }
+.gasto-error:empty { display: none; }
+.gasto-lista { max-height: 260px; overflow-y: auto; }
+.gasto-lista table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.gasto-lista th { position: sticky; top: 0; background: var(--surface); text-align: left; color: var(--muted); font-size: 12px; padding: 6px 4px; }
+.gasto-lista td { padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.gasto-lista th.num, .gasto-lista td.num { text-align: right; white-space: nowrap; }
+.gasto-motivo { overflow-wrap: anywhere; }
+.gasto-borrar { background: none; border: 0; color: var(--danger); cursor: pointer; font: inherit; font-size: 12.5px; padding: 4px; }
+.gasto-vacio { padding: 10px 2px; }
+.gasto-semana { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 4px; background: none; border: 0; border-bottom: 1px solid var(--line); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.gasto-semana span { flex: 1; display: grid; }
+.gasto-semana small { color: var(--muted); font-size: 12px; }
+.gasto-semana i { font-style: normal; color: var(--muted); font-size: 18px; }
+.gasto-barras { display: flex; align-items: stretch; gap: 8px; height: 150px; }
+.gasto-col { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; text-align: center; font-size: 11px; color: var(--muted); }
+.gasto-alto { flex: 1; display: flex; align-items: flex-end; }
+.gasto-alto .sem-barra { width: 100%; }
