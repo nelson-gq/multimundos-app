@@ -583,6 +583,7 @@
       await persistir();
       ctx.alChat?.(nuevos);
     });
+    canal.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'carteles' }, () => window.Carteles?.revisar());
     canal.subscribe();
   }
 
@@ -593,7 +594,38 @@
   window.addEventListener('offline', () => { enLinea = false; avisarEstado(); });
 
   /* ---------- API pública ---------- */
+  // Carteles de aviso y saludos: se consultan directo (necesitan internet)
+  async function consultar(pedido) {
+    if (!conSesionNube) throw new Error('Necesitás internet para esto.');
+    const { data, error } = await pedido;
+    if (error) throw new Error(faltaTabla(error) ? 'Falta preparar la nube: correr supabase/carteles.sql.' : error.message);
+    return data || [];
+  }
+  const carteles = {
+    async pendientes(usuario, desde, hasta) {
+      if (!conSesionNube) return [];
+      const lista = await consultar(sb.from('carteles').select('id, para').eq('borrado', false).gte('desde', desde).lte('desde', hasta).order('desde').order('creado'));
+      const mios = lista.filter((c) => !c.para || c.para === usuario).map((c) => c.id);
+      if (!mios.length) return [];
+      const vistos = await consultar(sb.from('carteles_vistos').select('cartel_id').eq('usuario_id', usuario).in('cartel_id', mios));
+      const ya = new Set(vistos.map((v) => v.cartel_id));
+      const faltan = mios.filter((id) => !ya.has(id));
+      if (!faltan.length) return [];
+      const completos = await consultar(sb.from('carteles').select('*').in('id', faltan));
+      return faltan.map((id) => completos.find((c) => c.id === id)).filter(Boolean);
+    },
+    marcarVisto: (id) => consultar(sb.from('carteles_vistos').upsert({ cartel_id: id, usuario_id: ctx.perfil.id }, { onConflict: 'cartel_id,usuario_id', ignoreDuplicates: true })),
+    crear: (c) => consultar(sb.from('carteles').insert(c)),
+    quitar: (id) => consultar(sb.from('carteles').update({ borrado: true }).eq('id', id)),
+    async historial() {
+      const lista = await consultar(sb.from('carteles').select('id, titulo, icono, para, desde').eq('borrado', false).order('creado', { ascending: false }).limit(30));
+      const vistos = lista.length ? await consultar(sb.from('carteles_vistos').select('cartel_id, usuario_id').in('cartel_id', lista.map((c) => c.id))) : [];
+      return lista.map((c) => ({ ...c, vistos: vistos.filter((v) => v.cartel_id === c.id).map((v) => v.usuario_id) }));
+    },
+  };
+
   const Nube = {
+    carteles,
     correoDe,
 
     // ¿Existe algún Admin en la nube? null = no se pudo consultar (sin internet o base sin preparar)

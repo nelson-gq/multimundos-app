@@ -121,7 +121,9 @@ a { color: inherit; }
 .badge { flex: none; display: inline-block; border-radius: 99px; padding: 4px 9px; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .b-aldia { background: var(--ok-soft); color: var(--ok); }
 .b-proxima { background: var(--warn-soft); color: var(--warn); }
-.b-vencida { background: var(--orange-soft); color: var(--orange); }
+.b-atrasado { background: var(--orange-soft); color: var(--orange); }
+.b-hoy { background: rgba(124, 77, 219, 0.2); color: var(--ink); }
+.nav-badge.nav-badge-atraso { background: #d97706; color: #fff; }
 .b-moroso { background: var(--danger-soft); color: var(--danger); }
 .b-cancelada, .b-sinventas { background: var(--gray-soft); color: var(--muted); }
 .plan { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; font-size: 11.5px; font-weight: 800; color: #fff; vertical-align: -4px; }
@@ -170,6 +172,8 @@ a { color: inherit; }
 .segmento { display: grid; grid-template-columns: 1fr 1fr; background: var(--gray-soft); border-radius: 12px; padding: 4px; margin-bottom: 12px; }
 .segmento button { border: 0; background: none; border-radius: 9px; padding: 10px 6px; font-weight: 650; font-size: 14.5px; color: var(--muted); }
 .segmento button.activo { background: var(--surface); color: var(--primary-ink); box-shadow: var(--shadow); }
+.segmento:has(button:nth-child(3)) { grid-template-columns: repeat(3, 1fr); }
+.segmento:has(button:nth-child(3)) button { font-size: 12.5px; padding: 10px 2px; }
 .resumen-chico { color: var(--ink-2); font-size: 14px; margin: 0 4px 12px; }
 .moroso { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 4px 12px 12px; margin-bottom: 12px; }
 .moroso-cab { box-shadow: none; padding: 10px 0; margin: 0; }
@@ -416,3 +420,31 @@ a { color: inherit; }
 .gasto-col { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; text-align: center; font-size: 11px; color: var(--muted); }
 .gasto-alto { flex: 1; display: flex; align-items: flex-end; }
 .gasto-alto .sem-barra { width: 100%; }
+
+/* Carteles de aviso y saludos */
+.cartel-fondo { position: fixed; inset: 0; z-index: 9000; background: rgba(8, 9, 24, 0.75); display: flex; padding: 16px; overflow-y: auto; }
+.cartel { margin: auto; width: min(400px, 100%); background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.cartel-img { display: block; width: 100%; max-height: 50vh; object-fit: contain; background: #0d0f22; }
+.cartel-icono { font-size: 84px; line-height: 1; padding: 36px 0; text-align: center; background: #3d2a8c; }
+.cartel-cuerpo { padding: 16px 18px 18px; text-align: center; }
+.cartel h2 { margin: 0 0 8px; font-size: 20px; overflow-wrap: anywhere; }
+.cartel p { margin: 0 0 16px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); }
+.cartel-boton { width: 100%; min-height: 44px; border: 0; border-radius: 10px; background: #7c4ddb; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+.cartel-boton:disabled { opacity: 0.6; }
+.cartel-admin { width: min(460px, 100%); padding: 16px 18px 20px; overflow: visible; }
+.cartel-cab { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.cartel-cab h2 { margin: 0; }
+.cartel-cab button, .cartel-item button { background: none; border: 0; color: var(--muted); font: inherit; cursor: pointer; padding: 8px; }
+.cartel-form { display: grid; gap: 10px; margin: 12px 0 18px; }
+.cartel-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.cartel-form input, .cartel-form select, .cartel-form textarea { box-sizing: border-box; width: 100%; min-height: 40px; padding: 8px 10px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; font-weight: 500; }
+.cartel-error { color: var(--danger); font-size: 13px; }
+.cartel-error:empty { display: none; }
+.cartel-acciones { display: flex; gap: 10px; }
+.cartel-sec { flex: 0 0 auto; padding: 0 14px; border: 1.5px solid var(--line); border-radius: 10px; background: none; color: var(--ink); font: inherit; cursor: pointer; }
+.cartel-admin h3 { margin: 0 0 8px; font-size: 15px; }
+.cartel-item { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.cartel-item div { flex: 1; display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.cartel-item small, .cartel-historial > small { color: var(--muted); }
+.cartel-item button { color: var(--danger); }
+.cartel-previa { z-index: 9100; }

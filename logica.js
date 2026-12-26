@@ -101,17 +101,20 @@
     return parseFloat(s);
   }
 
+  const SEMANAS_ATRASADO = 2; // 14 días como "atrasado" antes de pasar a moroso
+
   // Calcula el estado completo de una venta
   function estadoVenta(venta, opciones) {
     const fechaHoy = (opciones && opciones.hoy) || hoy();
-    // Moroso = la cuota venció ayer o antes y no se pagó (desde el día siguiente al vencimiento).
-    // El cierre semanal (martes a lunes) solo sirve para los totales de cobranza, no para los morosos.
-    const cierre = (opciones && opciones.cierre) || sumarDias(fechaHoy, -1);
+    // Reglas: la cuota de la semana de cobro abierta figura "vence hoy" hasta el cierre (día y hora).
+    // Desde el cierre queda "atrasado" 14 días (2 cierres) y después "moroso".
+    const abierta = opciones && opciones.hoy ? semana(opciones.hoy) : semanaActual();
+    const cierre = (opciones && opciones.cierre) || sumarDias(abierta.inicio, -1); // lo de semanas cerradas ya es deuda
     const monto = Number(venta.monto) || 0;
     const cuotas = Number(venta.cuotas) || 0;
     const total = redondear(monto * cuotas);
     const saldoInicial = venta.saldoInicial != null ? Number(venta.saldoInicial) : total;
-    const pagadoAntes = Math.max(0, redondear(total - saldoInicial)); // lo que ya había pagado al cargar la venta
+    const pagadoAntes = redondear(total - saldoInicial); // pagado antes de cargar la venta (o ajuste por cambio de cuota: puede ser negativo)
     const pagos = venta.pagos || [];
     const pagadoEnPagos = redondear(pagos.reduce((s, p) => s + (Number(p.monto) || 0), 0));
     const pagadoTotal = redondear(pagadoAntes + pagadoEnPagos);
@@ -126,21 +129,39 @@
     const proximaCuota = cuotasPagadas + 1;
     const proximoVenc = saldo > 0 && proximaCuota <= cuotas ? vencimiento(venta, proximaCuota) : null;
     const cuotasAtrasadas = monto > 0 && deuda > 0 ? Math.ceil(deuda / monto - 1e-9) : 0;
-    const diasAtraso = deuda > 0 && proximoVenc ? Math.max(0, diasEntre(proximoVenc, fechaHoy)) : 0;
+    const diasAtraso = deuda > 0 && proximoVenc ? Math.max(1, diasEntre(proximoVenc, fechaHoy)) : 0;
     const ultimoPago = pagos.length ? pagos.map(p => p.fecha).sort().slice(-1)[0] : null;
 
     let estado = 'aldia';
     if (saldo <= 0) estado = 'cancelada';
-    else if (deuda > 0) estado = 'moroso';
-    // (Con la regla de "moroso al día siguiente" este estado ya no aparece; queda por si se pide un cierre distinto)
-    else if (proximoVenc && proximoVenc < fechaHoy) estado = 'vencida';
-    else if (proximoVenc && diasEntre(fechaHoy, proximoVenc) <= 7) estado = 'proxima';
+    else if (proximoVenc) {
+      const cerradas = diasEntre(semana(proximoVenc).fin, abierta.fin) / 7; // cierres que pasaron desde que venció
+      if (cerradas >= SEMANAS_ATRASADO + 1) estado = 'moroso';
+      else if (cerradas >= 1) estado = 'atrasado';
+      else if (cerradas === 0) estado = 'hoy';
+      else if (diasEntre(fechaHoy, proximoVenc) <= 7) estado = 'proxima';
+    } else if (deuda > 0) estado = 'moroso';
 
     return {
       total, saldoInicial, saldo, pagadoTotal, cuotasPagadas, proximaCuota, proximoVenc,
       vencidas, esperado, deuda, cuotasAtrasadas, diasAtraso, ultimoPago, estado, cierre,
       ultimoVenc: cuotas > 0 ? vencimiento(venta, cuotas) : null,
     };
+  }
+
+  // Cambiar cantidad o monto de cuotas "de ahí en adelante": las cuotas ya pagadas quedan pagadas (y lo que
+  // se entregó a cuenta de la siguiente también), y las que faltan pasan al monto nuevo. Así la próxima cuota
+  // conserva su fecha y el cambio no genera atrasos que no existían.
+  function cambiarCuotas(venta, cuotas, monto) {
+    const antes = Number(venta.monto) || 0;
+    const total = redondear(antes * (Number(venta.cuotas) || 0));
+    const saldoInicial = venta.saldoInicial != null ? Number(venta.saldoInicial) : total;
+    const enPagos = redondear((venta.pagos || []).reduce((s, p) => s + (Number(p.monto) || 0), 0));
+    const cobrado = redondear(total - saldoInicial + enPagos);
+    const pagas = antes > 0 ? Math.max(0, Math.floor(cobrado / antes + 1e-9)) : 0;
+    const aCuenta = Math.max(0, redondear(cobrado - pagas * antes));
+    const saldo = Math.max(0, redondear((cuotas - pagas) * monto - aCuenta));
+    return { pagas, aCuenta, saldo, saldoInicial: Math.max(0, redondear(saldo + enPagos)) };
   }
 
   // Historial de semanas de cobro (martes a lunes) a partir de una lista de cobros [{ fecha, monto }].
@@ -200,7 +221,7 @@
     }).join(' ');
   }
 
-  const MM = { presentable, DIAS, configurarCierre, textoCierre, horaCierre, nombreDia, fechaEfectiva, semanaActual, cobroEnSemanaAbierta, PLANES, hoy, sumarDias, sumarMeses, diasEntre, vencimiento, ultimoCierre, semana, resumenSemanas, estadoVenta, leerNumero, aFecha, aTexto };
+  const MM = { presentable, DIAS, configurarCierre, textoCierre, horaCierre, nombreDia, fechaEfectiva, semanaActual, cobroEnSemanaAbierta, PLANES, hoy, sumarDias, sumarMeses, diasEntre, vencimiento, ultimoCierre, semana, resumenSemanas, cambiarCuotas, estadoVenta, leerNumero, aFecha, aTexto };
   if (typeof module !== 'undefined' && module.exports) module.exports = MM;
   else global.MM = MM;
 })(typeof window !== 'undefined' ? window : globalThis);

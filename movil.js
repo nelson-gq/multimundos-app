@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.7.0';
+const VERSION_MOVIL = '1.8.0';
 // En el APK (Capacitor) la app corre dentro de Android: los enlaces se abren en sus apps y la huella usa la caja fuerte del celular
 const NATIVO = !!window.Capacitor?.isNativePlatform?.();
 const PLUGIN = (n) => window.Capacitor?.Plugins?.[n];
@@ -285,8 +285,8 @@ async function claveConHuella(h) {
 /* =========================================================
    Cálculos (iguales a los de la PC)
    ========================================================= */
-const ESTADOS = { aldia: 'Al día', proxima: 'Vence pronto', vencida: 'Vencida', moroso: 'Moroso', cancelada: 'Cancelada', sinventas: 'Sin ventas' };
-const ORDEN_ESTADO = { moroso: 0, vencida: 1, proxima: 2, aldia: 3, cancelada: 4, sinventas: 5 };
+const ESTADOS = { aldia: 'Al día', proxima: 'Vence pronto', hoy: 'Vence hoy', atrasado: 'Atrasado', moroso: 'Moroso', cancelada: 'Cancelada', sinventas: 'Sin ventas' };
+const ORDEN_ESTADO = { moroso: 0, atrasado: 1, hoy: 2, proxima: 3, aldia: 4, cancelada: 5, sinventas: 6 };
 const badge = (estado) => `<span class="badge b-${estado}">${ESTADOS[estado]}</span>`;
 const planChip = (p) => `<span class="plan plan-${esc(p)}">${esc(p)}</span>`;
 
@@ -304,8 +304,9 @@ function resumenCliente(c) {
   const saldo = vs.reduce((s, x) => s + x.e.saldo, 0);
   const deuda = vs.reduce((s, x) => s + x.e.deuda, 0);
   let estado = 'sinventas';
-  if (deuda > 0) estado = 'moroso';
-  else if (activas.some((x) => x.e.estado === 'vencida')) estado = 'vencida';
+  if (activas.some((x) => x.e.estado === 'moroso')) estado = 'moroso';
+  else if (activas.some((x) => x.e.estado === 'atrasado')) estado = 'atrasado';
+  else if (activas.some((x) => x.e.estado === 'hoy')) estado = 'hoy';
   else if (activas.some((x) => x.e.estado === 'proxima')) estado = 'proxima';
   else if (activas.length) estado = 'aldia';
   else if (vs.length) estado = 'cancelada';
@@ -608,10 +609,12 @@ async function iniciarSesion(perfil, clave, offline, guardada = null, conHuella 
   recordarSesion(true);
   if (clave && !conHuella) ofrecerHuella(perfil, clave);
   setTimeout(() => Guia.alIngresar(), 1200);
+  setTimeout(() => Carteles.revisar(), 2000);
 }
 
 async function cerrarSesion(mensaje) {
   olvidarSesion();
+  Carteles.olvidar();
   try { await Nube.salir(); } catch (_) { /* nada */ }
   datos = normalizarDatos(null);
   pantallaAcceso(mensaje || '');
@@ -722,7 +725,7 @@ async function borrarGasto(id) {
   await guardar();
 }
 
-const FILTROS = [['todos', 'Todos'], ['moroso', 'Morosos'], ['hoy', 'Vencen hoy'], ['aldia', 'Al día']];
+const FILTROS = [['todos', 'Todos'], ['hoy', 'Vencen hoy'], ['atrasado', 'Atrasados'], ['moroso', 'Morosos'], ['aldia', 'Al día']];
 function pintarCartera(cont) {
   if (ui.carteraDe && !veTodo()) ui.carteraDe = null;
   $('#cab-titulo').textContent = ui.carteraDe ? `Cartera de ${nombreUsuario(ui.carteraDe).split(' ')[0]}` : veTodo() ? 'Todos los clientes' : 'Mi cartera';
@@ -772,8 +775,8 @@ function pintarListaClientes() {
   let filas = clientesVisibles().filter((c) => !ui.carteraDe || c.vendedorId === ui.carteraDe).map((c) => ({ c, r: resumenCliente(c) }));
   const puntaje = puntajeBusqueda(q);
   if (q) filas = filas.map((x) => ({ ...x, p: puntaje(x.c, x.r) })).filter((x) => x.p > 0);
-  if (ui.filtro === 'moroso') filas = filas.filter((x) => x.r.estado === 'moroso');
-  else if (ui.filtro === 'hoy') { const hoy = MM.hoy(); filas = filas.filter((x) => x.r.vs.some(({ e }) => e.estado !== 'cancelada' && e.proximoVenc === hoy)); }
+  if (ui.filtro === 'moroso' || ui.filtro === 'atrasado') filas = filas.filter((x) => x.r.vs.some(({ e }) => e.estado === ui.filtro));
+  else if (ui.filtro === 'hoy') filas = filas.filter((x) => x.r.vs.some(({ e }) => e.estado === 'hoy'));
   else if (ui.filtro === 'aldia') filas = filas.filter((x) => x.r.estado === 'aldia');
   filas.sort((a, b) => (q && b.p !== a.p ? b.p - a.p : 0) || (ORDEN_ESTADO[a.r.estado] - ORDEN_ESTADO[b.r.estado]) || (ntNum(a.c.nt) - ntNum(b.c.nt)));
   const total = filas.length;
@@ -795,7 +798,7 @@ function ntHtml(c, r) {
 }
 function tarjetaCliente(c, r) {
   let detalle;
-  if (r.estado === 'moroso') detalle = `<b class="rojo">Debe ${pesos(r.deuda)}</b> · ${r.diasAtraso} días`;
+  if (r.deuda > 0) detalle = `<b class="rojo">Debe ${pesos(r.deuda)}</b> · ${r.diasAtraso} días`;
   else if (r.proximoVenc) detalle = `Vence ${fechaCorta(r.proximoVenc)} · ${pesos(r.cuota)}`;
   else if (r.estado === 'cancelada') detalle = 'Todo pagado';
   else detalle = 'Sin ventas';
@@ -859,8 +862,8 @@ function tarjetaVenta(v, e) {
   const pct = v.cuotas > 0 ? Math.min(100, (e.cuotasPagadas / v.cuotas) * 100) : 0;
   const pagos = [...(v.pagos || [])].sort((a, b) => b.fecha.localeCompare(a.fecha) || (b.creado || '').localeCompare(a.creado || ''));
   let aviso = '';
-  if (e.estado === 'moroso') aviso = `<div class="aviso aviso-malo">Debe ${e.cuotasAtrasadas} cuota(s): <b>${pesos(e.deuda)}</b> · ${e.diasAtraso} días de atraso</div>`;
-  else if (e.estado === 'vencida') aviso = `<div class="aviso aviso-naranja">La cuota ${e.proximaCuota} venció el ${fechaDia(e.proximoVenc)}. Ya figura como moroso.</div>`;
+  if (e.deuda > 0) aviso = `<div class="aviso aviso-malo">Debe ${e.cuotasAtrasadas} cuota(s): <b>${pesos(e.deuda)}</b> · ${e.diasAtraso} días de atraso</div>`;
+  else if (e.estado === 'hoy') aviso = `<div class="aviso aviso-naranja">La cuota ${e.proximaCuota} (${fechaDia(e.proximoVenc)}) vence hoy: hay tiempo hasta el cierre.</div>`;
   else if (e.proximoVenc) aviso = `<div class="aviso aviso-ok">Próxima cuota (n° ${e.proximaCuota}) vence el ${fechaDia(e.proximoVenc)}</div>`;
   return `
     <article class="venta ${e.estado === 'cancelada' ? 'cancelada' : ''}">
@@ -898,30 +901,27 @@ function tarjetaVenta(v, e) {
    ========================================================= */
 function pintarMorosos(cont) {
   $('#cab-titulo').textContent = 'Avisos';
-  const hoy = MM.hoy();
-  const morosos = [];
-  const pronto = [];
+  const grupos = { hoy: [], atrasado: [], moroso: [] };
   for (const c of clientesVisibles()) {
     for (const v of ventasDe(c.id)) {
       const e = MM.estadoVenta(v);
-      if (e.estado === 'moroso') morosos.push({ c, v, e });
-      else if (e.proximoVenc === hoy && e.estado !== 'cancelada') pronto.push({ c, v, e });
+      grupos[e.estado]?.push({ c, v, e });
     }
   }
-  morosos.sort((a, b) => b.e.diasAtraso - a.e.diasAtraso || b.e.deuda - a.e.deuda);
-  pronto.sort((a, b) => (a.e.proximoVenc || '').localeCompare(b.e.proximoVenc || ''));
-  const totalDeuda = morosos.reduce((s, x) => s + x.e.deuda, 0);
-  const lista = ui.tabMorosos === 'morosos' ? morosos : pronto;
+  const porAtraso = (a, b) => b.e.diasAtraso - a.e.diasAtraso || b.e.deuda - a.e.deuda;
+  grupos.moroso.sort(porAtraso);
+  grupos.atrasado.sort(porAtraso);
+  grupos.hoy.sort((a, b) => (a.e.proximoVenc || '').localeCompare(b.e.proximoVenc || ''));
+  const tab = ui.tabMorosos === 'morosos' ? 'moroso' : ui.tabMorosos;
+  const lista = grupos[tab] || grupos.moroso;
+  const deuda = lista.reduce((s, x) => s + x.e.deuda, 0);
   cont.innerHTML = `
-    <div class="segmento">
-      <button class="${ui.tabMorosos === 'morosos' ? 'activo' : ''}" data-accion="tab-morosos" data-tab="morosos">Morosos (${morosos.length})</button>
-      <button class="${ui.tabMorosos === 'hoy' ? 'activo' : ''}" data-accion="tab-morosos" data-tab="hoy">Vencen hoy (${pronto.length})</button>
-    </div>
-    ${ui.tabMorosos === 'morosos'
-      ? `<div class="resumen-chico">Al ${fecha(MM.sumarDias(MM.hoy(), -1))} · deuda total <b>${pesos(totalDeuda)}</b></div>`
-      : `<div class="resumen-chico">Cuotas que vencen hoy (${fecha(hoy)}): recordales el pago y cobrales en el día.</div>`}
+    <div class="segmento">${[['hoy', 'Vencen hoy'], ['atrasado', 'Atrasados'], ['moroso', 'Morosos']].map(([k, t]) =>
+      `<button class="${tab === k ? 'activo' : ''}" data-accion="tab-morosos" data-tab="${k}">${t} (${grupos[k].length})</button>`).join('')}</div>
+    <div class="resumen-chico">${tab === 'hoy' ? 'Cuotas de esta semana: tienen tiempo hasta el cierre.'
+    : `${tab === 'atrasado' ? 'No pagaron antes del cierre (hasta 14 días)' : 'Más de 14 días de atraso'} · deuda total <b>${pesos(deuda)}</b>`}</div>
     ${lista.length ? lista.map(({ c, v, e }) => {
-      const tipo = e.estado === 'moroso' ? 'atraso' : 'hoy';
+      const tipo = e.deuda > 0 ? 'atraso' : 'hoy';
       const hace7 = new Date(Date.now() - 7 * 864e5).toISOString();
       const previo = tipo === 'hoy'
         ? avisoPrevio({ clienteId: c.id, ventaId: v.id, tipo, vence: e.proximoVenc })
@@ -934,17 +934,17 @@ function pintarMorosos(cont) {
             ${ICONOS.chev}
           </button>
           <div class="moroso-datos">
-            ${e.estado === 'moroso'
+            ${e.deuda > 0
               ? `<span class="rojo"><b>${pesos(e.deuda)}</b> · ${e.cuotasAtrasadas} cuota(s) · ${e.diasAtraso} días</span>`
-              : `<span>${e.estado === 'vencida' ? '<b class="naranja">Venció</b>' : 'Vence'} el ${fechaDia(e.proximoVenc)} · <b>${pesos(v.monto)}</b></span>`}
+              : `<span>Vence el ${fechaDia(e.proximoVenc)} · <b>${pesos(v.monto)}</b></span>`}
             ${previo ? `<small class="sub">WhatsApp enviado el ${fechaCorta(diaLocal(previo.creado))}</small>` : ''}
           </div>
           ${puedeCargar() ? `<div class="venta-botones">
             <button class="btn btn-cobrar" data-accion="cobrar" data-venta="${esc(v.id)}">${ICONOS.pesos} Cobrar</button>
-            ${WA.numeroDe(c) ? `<button class="btn btn-wa-sec ${previo ? 'hecho' : ''}" data-accion="whatsapp" data-venta="${esc(v.id)}" data-tipo="${tipo}">${ICONOS.whatsapp} ${tipo === 'atraso' ? 'Reclamar' : 'Recordar'}</button>` : '<span class="sub">Sin celular válido</span>'}
+            ${WA.numeroDe(c) ? `<button class="btn btn-wa-sec ${previo ? 'hecho' : ''}" data-accion="whatsapp" data-venta="${esc(v.id)}" data-tipo="${tipo}">${ICONOS.whatsapp} ${tipo === 'atraso' ? 'Enviar mensaje' : 'Recordar'}</button>` : '<span class="sub">Sin celular válido</span>'}
           </div>` : ''}
         </article>`;
-    }).join('') : `<div class="vacio">${ui.tabMorosos === 'morosos' ? '¡No hay morosos! 🎉' : 'Hoy no vence ninguna cuota.'}</div>`}`;
+    }).join('') : `<div class="vacio">${{ hoy: 'No hay cuotas por vencer esta semana.', atrasado: '¡No hay atrasados! 🎉', moroso: '¡No hay morosos! 🎉' }[tab] || ''}</div>`}`;
 }
 
 /* =========================================================
@@ -1494,6 +1494,8 @@ function pintarMas(cont) {
     </section>
     ${veTodo() ? `<section class="tarjeta"><h3>Créditos</h3><p>Cuánto se prestó y a quién.</p>
       <button class="btn btn-sec btn-ancho" data-accion="ver-creditos">${ICONOS.pesos} Ver créditos</button></section>` : ''}
+    ${esAdmin() ? `<section class="tarjeta"><h3>Avisos y saludos</h3><p>Mandales un cartel con imagen a tus vendedores.</p>
+      <button class="btn btn-primario btn-ancho" data-accion="carteles">📣 Enviar aviso o saludo</button></section>` : ''}
     ${esAdmin() ? `<section class="tarjeta"><h3>Gastos</h3><p>Tus gastos y los de cada vendedor.</p>
       <button class="btn btn-sec btn-ancho" data-accion="ver-gastos">${ICONOS.bolsa} Ver gastos</button></section>` : ''}
     ${!instalada() ? `
@@ -1594,6 +1596,7 @@ let ignorarPop = false;
 function historialEmpujar(que) { history.pushState({ mm: que }, ''); }
 window.addEventListener('popstate', () => {
   if (ignorarPop) { ignorarPop = false; return; }
+  if (Carteles.abierto()) { Carteles.cerrar(true); return; }
   if (hojaAbierta()) { cerrarHoja(true); return; }
   if (ui.ficha) { ui.ficha = null; pintar(); return; }
   if (ui.cobrosDe !== undefined) { ui.cobrosDe = undefined; pintar(); }
@@ -1690,7 +1693,7 @@ function formWhatsApp({ clienteId, ventaId, tipo, pago } = {}) {
   if (!venta && tipo !== 'bienvenida') venta = ventas.find((v) => MM.estadoVenta(v).estado !== 'cancelada') || ventas[0] || null;
   if (!tipo) {
     const e = venta ? MM.estadoVenta(venta) : null;
-    tipo = !venta ? 'bienvenida' : e.estado === 'moroso' || e.estado === 'vencida' ? 'atraso' : 'hoy';
+    tipo = !venta ? 'bienvenida' : e.deuda > 0 ? 'atraso' : 'hoy';
   }
   const cfg = configWA();
   const yaBienvenida = !!avisoPrevio({ clienteId: c.id, tipo: 'bienvenida' });
@@ -1867,6 +1870,8 @@ const DIAS_ATRAS_VENDEDOR = 7;
 // El Admin edita cualquier venta. El vendedor, las de su cartera: artículo y plan siempre;
 // cuotas y monto solo si todavía no tiene cobros; la fecha y el adelanto no los puede cambiar.
 // Eliminar: el Admin todo; el vendedor las ventas de su cartera y los clientes que cargó él (los cobros se borran junto con la venta)
+// Aviso al cambiar cuotas o monto de una venta que ya tiene cobros
+const textoCambio = (cambio, cuotas) => `Ya pagó <b>${cambio.pagas}</b> cuota${cambio.pagas === 1 ? '' : 's'}${cambio.aCuenta > 0 ? ` y ${pesos(cambio.aCuenta)} a cuenta` : ''} (se respeta) · le faltan <b>${Math.max(0, cuotas - cambio.pagas)}</b> · quedaría debiendo <b>${pesos(cambio.saldo)}</b>`;
 const puedeEliminarCliente = (c) => puedeEditarCliente(c);
 const puedeEliminarVenta = (v) => !!sesion && !!v && (esAdmin() || (sesion.rol === 'vendedor' && buscarCliente(v.clienteId)?.vendedorId === sesion.id));
 const puedeEditarVenta = (v) => !!sesion && !!v && (esAdmin() || (sesion.rol === 'vendedor' && buscarCliente(v.clienteId)?.vendedorId === sesion.id));
@@ -1875,8 +1880,6 @@ function formVenta(clienteId, ventaId) {
   const v = ventaId ? buscarVenta(ventaId) : null;
   if (ventaId && (!v || !puedeEditarVenta(v))) return;
   const limitado = !!v && !esAdmin();
-  const conPagos = !!v && (v.pagos || []).length > 0;
-  const bloqM = limitado && conPagos ? 'disabled' : '';
   const c = buscarCliente(v ? v.clienteId : clienteId);
   if (!puedeVerCliente(c)) return;
   const plan0 = v?.plan || 'S';
@@ -1904,8 +1907,8 @@ function formVenta(clienteId, ventaId) {
               <span>${planChip(p)}<b>${MM.PLANES[p].nombre}</b><small>${p === 'S' ? 'Cada 7 días' : p === 'Q' ? 'Cada 15 días' : 'Cada mes'}</small></span></label>`).join('')}
           </div></div>
         <div class="fila2">
-          <label class="campo"><span>Cuotas *</span><input name="cuotas" inputmode="numeric" maxlength="3" ${bloqM} value="${esc(v?.cuotas ?? '')}"></label>
-          <label class="campo"><span>Monto de cuota *</span><div class="prefijo"><i>$</i><input name="monto" inputmode="decimal" maxlength="12" ${bloqM} value="${esc(v?.monto ?? '')}"></div></label>
+          <label class="campo"><span>Cuotas *</span><input name="cuotas" inputmode="numeric" maxlength="3" value="${esc(v?.cuotas ?? '')}"></label>
+          <label class="campo"><span>Monto de cuota *</span><div class="prefijo"><i>$</i><input name="monto" inputmode="decimal" maxlength="12" value="${esc(v?.monto ?? '')}"></div></label>
         </div>
         <label class="campo"><span>Adelanto (opcional)</span><div class="prefijo"><i>$</i><input name="adelanto" inputmode="decimal" maxlength="12" placeholder="0" value="${esc(v?.adelanto || '')}"></div>
           <small class="sub">Lo que deja al comprar. Se suma a lo cobrado ese día y no descuenta cuotas.</small></label>
@@ -1930,7 +1933,9 @@ function formVenta(clienteId, ventaId) {
     const total = x.cuotas > 0 && x.monto > 0 ? Math.round(x.cuotas * x.monto * 100) / 100 : NaN;
     if (isNaN(total) || !x.fecha) { box.innerHTML = 'Completá cuotas y monto para ver el plan de pagos.'; return; }
     const prueba = { fecha: x.fecha, plan: x.plan, cuotas: x.cuotas, monto: x.monto };
-    box.innerHTML = `Total: <b>${pesos(total)}</b> en ${x.cuotas} cuota${x.cuotas === 1 ? '' : 's'} de <b>${pesos(x.monto)}</b>
+    const cambio = v ? MM.cambiarCuotas(v, x.cuotas, x.monto) : null;
+    box.innerHTML = `${cambio && cambio.pagas > 0 ? 'Plan de' : `Total: <b>${pesos(total)}</b> en`} ${x.cuotas} cuota${x.cuotas === 1 ? '' : 's'} de <b>${pesos(x.monto)}</b>
+${cambio && (cambio.pagas > 0 || cambio.aCuenta > 0) ? `<br>${textoCambio(cambio, x.cuotas)}` : ''}
       <br>Primera cuota: <b>${fechaDia(MM.vencimiento(prueba, 1))}</b> · última: <b>${fecha(MM.vencimiento(prueba, x.cuotas))}</b>`;
   };
   ['cuotas', 'monto', 'fecha', 'adelanto'].forEach((n) => f[n].addEventListener('input', actualizar));
@@ -1951,18 +1956,18 @@ function formVenta(clienteId, ventaId) {
     if (x.fecha < min && !limitado) return mostrarError(form, esAdmin() ? 'La fecha tiene más de 3 años: revisá el año.' : `Solo podés cargar ventas de los últimos ${DIAS_ATRAS_VENDEDOR} días.`, 'fecha');
     if (!(x.cuotas >= 1 && x.cuotas <= 520)) return mostrarError(form, 'La cantidad de cuotas tiene que ser entre 1 y 520.', 'cuotas');
     if (!(x.monto > 0)) return mostrarError(form, 'Ingresá el monto de cada cuota.', 'monto');
+    const cambio = v ? MM.cambiarCuotas(v, x.cuotas, x.monto) : null;
+    if (cambio && x.cuotas < cambio.pagas) return mostrarError(form, `Ya pagó ${cambio.pagas} cuotas: la cantidad no puede ser menor.`, 'cuotas');
     if (isNaN(x.adelanto) || x.adelanto < 0) return mostrarError(form, 'El adelanto tiene que ser un monto (o dejalo vacío).', 'adelanto');
     if (x.credito && !(x.prestado > 0)) return mostrarError(form, 'Ingresá el monto que se presta.', 'prestado');
     const prestado = x.credito ? Math.round(x.prestado * 100) / 100 : 0;
     const adelanto = Math.round(x.adelanto * 100) / 100;
     const total = Math.round(x.cuotas * x.monto * 100) / 100;
     if (v) {
-      // Igual que en la PC: se respeta lo que ya se había abonado antes de cargar la venta
-      const abonadoAntes = v.saldoInicial != null ? Math.max(0, Math.round((Number(v.monto) * Number(v.cuotas) - Number(v.saldoInicial)) * 100) / 100) : 0;
       const destino = f.cliente && f.cliente.value !== v.clienteId ? buscarCliente(f.cliente.value) : null;
       if (destino) { if (!deCartera(c.vendedorId).some((z) => z.id === destino.id)) return mostrarError(form, 'Ese cliente no es de la misma cartera.', 'cliente'); v.clienteId = destino.id; }
       if (v.primerVenc && v.primerVenc === v.fecha) v.primerVenc = x.fecha;
-      Object.assign(v, { articulo: x.articulo, fecha: x.fecha, plan: x.plan, cuotas: x.cuotas, monto: x.monto, adelanto, prestado, saldoInicial: Math.max(0, total - abonadoAntes) });
+      Object.assign(v, { articulo: x.articulo, fecha: x.fecha, plan: x.plan, cuotas: x.cuotas, monto: x.monto, adelanto, prestado, saldoInicial: cambio.saldoInicial });
       cerrarHoja();
       guardar();
       toast(destino ? `Venta pasada a ${destino.nombre} (NT ${destino.nt})` : 'Venta actualizada');
@@ -2042,6 +2047,7 @@ const ACCIONES = {
   'tema': (d) => { Tema.poner(d.valor); pintar(); },
   'ver-tutorial': () => Guia.verTutorial(),
   'ver-novedades': () => Guia.verTodasLasNovedades(),
+  carteles: () => Carteles.redactar(),
   'tab-morosos': (d) => { ui.tabMorosos = d.tab; pintar(); },
   semana: (d) => { ui.semanaOffset = Math.min(0, ui.semanaOffset + Number(d.paso)); pintar(); },
   sincronizar: () => { Nube.sincronizar(); toast(estadoNube.enLinea ? 'Sincronizando…' : 'Sin señal: se intenta solo cuando vuelva'); },
@@ -2236,3 +2242,10 @@ async function limpiarVersiones() {
   }
   pantallaAcceso();
 })();
+
+// A la medianoche y a la hora del cierre cambian "vence hoy", "atrasado" y "moroso"
+{
+  const marca = () => MM.hoy() + MM.semanaActual().fin;
+  let antes = marca();
+  setInterval(() => { if (marca() !== antes) { antes = marca(); if (sesion && !hojaAbierta()) pintar(); } }, 60 * 1000);
+}

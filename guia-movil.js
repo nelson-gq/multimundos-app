@@ -4,6 +4,15 @@
 const Guia = (() => {
   const NOVEDADES = [
     {
+      version: '1.8.0',
+      resumen: 'Atrasados, edición de cuotas y saludos',
+      items: [
+        { icono: '🕒', titulo: 'Vence hoy, atrasado y moroso', texto: 'La cuota de la semana figura "vence hoy" hasta el cierre. Después queda "atrasado" 14 días y recién ahí "moroso". Hay una pestaña para los atrasados.' },
+        { icono: '✏️', titulo: 'Editar cuotas y montos', texto: 'El vendedor puede cambiarlos aunque ya haya cobros. Lo pagado queda así y el cambio vale para las cuotas que faltan.' },
+        { icono: '📣', titulo: 'Carteles al abrir la app', texto: 'El Admin puede mandar avisos y saludos con imagen. Cada uno lo ve una vez al entrar.' },
+      ],
+    },
+    {
       version: '1.7.0',
       resumen: 'Gastos y textos prolijos',
       items: [
@@ -87,7 +96,7 @@ const Guia = (() => {
     { icono: '👋', titulo: 'Bienvenido a Multimundos', texto: 'Tu cartera de clientes, cuotas y cobros en el celular, con o sin señal. Te mostramos lo principal en un minuto.' },
     { icono: '👥', titulo: 'Clientes y ventas', texto: 'Cada cliente tiene su NT (número de tarjeta). Entrá a su ficha para cargar ventas: artículo, plan (semanal, quincenal o mensual), cuotas y monto. Si dejó algo al comprar, anotalo en "Adelanto".' },
     { icono: '💵', titulo: 'Cobrar y mandar el recibo', texto: 'En la venta tocá "Cobrar", elegí cuántas cuotas pagó y listo. Se arma un recibo con el detalle y las cuotas pendientes, y lo mandás por WhatsApp.' },
-    { icono: '⚠️', titulo: 'Morosos', texto: 'Una cuota pasa a moroso al día siguiente de su vencimiento si no se pagó. En la pestaña de morosos ves quién debe y le avisás por WhatsApp.' },
+    { icono: '⚠️', titulo: 'Morosos', texto: 'La cuota de la semana figura "vence hoy" hasta el cierre; después queda atrasada 14 días y recién ahí pasa a moroso. En la pestaña de morosos ves quién debe y le avisás por WhatsApp.' },
     { icono: '📅', titulo: 'Tu semana', texto: 'La semana de cobro cierra el día y la hora que decide el Admin (por defecto, lunes 23:59). Si cargaste un cobro mal, podés borrarlo mientras la semana siga abierta.' },
     { icono: '📶', titulo: 'Sin señal también', texto: 'Si no hay internet, todo queda guardado en el celular y se sube solo cuando vuelve la señal.' },
     { icono: '🔒', titulo: 'Seguridad y comodidad', texto: 'En "Más" podés entrar con huella y elegir el tema claro u oscuro. Si prestás el celular, tocá "Salir".' },

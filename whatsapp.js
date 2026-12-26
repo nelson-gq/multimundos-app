@@ -7,8 +7,8 @@
   const TIPOS = {
     bienvenida: { titulo: 'Bienvenida', descripcion: 'Al cargar un cliente nuevo' },
     venta: { titulo: 'Venta nueva', descripcion: 'Al cargar una venta: producto y plan' },
-    hoy: { titulo: 'Vence hoy', descripcion: 'Recordar el pago el mismo día del vencimiento' },
-    atraso: { titulo: 'Cuota atrasada', descripcion: 'Para cuotas vencidas sin pagar' },
+    hoy: { titulo: 'Vence hoy', descripcion: 'Recordar el pago en la semana del vencimiento' },
+    atraso: { titulo: 'Cuota atrasada', descripcion: 'Para atrasados y morosos' },
     cobro: { titulo: 'Comprobante de cobro', descripcion: 'Al registrar un cobro' },
   };
 
@@ -24,7 +24,7 @@
       'Primer vencimiento: *{proximo_vencimiento}*\n' +
       'Tarjeta N° {nt}',
     hoy:
-      '¡Hola {nombre}! Te recordamos que *hoy* vence la cuota {cuota_numero}/{cuotas} de *{articulo}* por *{monto}*.\n' +
+      '¡Hola {nombre}! Te recordamos que vence la cuota {cuota_numero}/{cuotas} de *{articulo}* por *{monto}* (fecha: {proximo_vencimiento}).\n' +
       'Por favor, acordate de realizar el pago. Si ya abonaste, desestimá este aviso. ¡Gracias! — *{empresa}*',
     atraso:
       'Hola {nombre}, ¿cómo estás? Te escribimos de *{empresa}* porque registramos *{cuotas_atrasadas} cuota(s) atrasada(s)* de *{articulo}* por un total de *{deuda}*.\n' +
@@ -102,8 +102,7 @@
     };
     if (venta) {
       const hoy = o.hoy || MM.hoy();
-      // Para "cuota atrasada" se cuenta lo vencido hasta ayer (no solo hasta el último cierre)
-      const e = MM.estadoVenta(venta, o.tipo === 'atraso' ? { ...o, hoy, cierre: MM.sumarDias(hoy, -1) } : o);
+      const e = MM.estadoVenta(venta, o);
       Object.assign(v, {
         articulo: venta.articulo,
         plan: (MM.PLANES[venta.plan]?.nombre || '').toLowerCase(),
