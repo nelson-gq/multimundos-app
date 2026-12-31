@@ -4,6 +4,14 @@
 const Guia = (() => {
   const NOVEDADES = [
     {
+      version: '1.9.1',
+      resumen: 'Nuevo saludo de cumpleaños',
+      items: [
+        { icono: '🎂', titulo: 'Tarjeta y mensaje', texto: 'Al tocar Saludar ves la tarjeta y abajo el mensaje ya escrito, que podés cambiar.' },
+        { icono: '📲', titulo: 'Envío', texto: 'Al mandar, elegí WhatsApp en la lista y después el chat del cliente.' },
+      ],
+    },
+    {
       version: '1.9.0',
       resumen: 'Cumpleaños con tarjeta y descuento',
       items: [

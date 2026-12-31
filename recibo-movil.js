@@ -56,48 +56,31 @@ async function abrirRecibo({ ventaId, pagoId } = {}) {
   });
 }
 
-/* ---------- Tarjeta de cumpleaños: se elige y se manda con "Compartir" ---------- */
+/* ---------- Tarjeta de cumpleaños: imagen + mensaje, se manda con "Compartir" ---------- */
 async function abrirSaludo(clienteId) {
   if (!puedeCargar()) return;
   const c = buscarCliente(clienteId);
   if (!puedeVerCliente(c)) return;
   const cfg = configWA();
-  const opciones = [...leerDescuentos(cfg.descuentos), 0];
+  const saludo = WA.completar(cfg.plantillas.cumple, WA.variables(c, null, { empresa: cfg.empresa }));
   const hoja = abrirHoja({
-    titulo: '🎂 Tarjeta de cumpleaños',
+    titulo: '🎂 Saludo de cumpleaños',
     sub: `${esc(c.nombre)} · NT ${esc(c.nt)}`,
-    cuerpo: `<div class="tarjeta-opciones">${opciones.map((d, i) => `<button type="button" class="chip" data-tarjeta="${i}">${d ? d + '%' : 'Sin descuento'}</button>`).join('')}</div>
-      <label class="campo tarjeta-otro"><span>Otro porcentaje</span><input type="number" id="tarjeta-pct" min="1" max="90" inputmode="numeric" placeholder="Ej: 30"></label>
-      <div class="recibo-vista"><div class="sub">Elegí el descuento o escribilo.</div></div>
+    cuerpo: `<div class="recibo-vista"><div class="sub">Cargando la tarjeta…</div></div>
+      <label class="campo"><span>Mensaje (lo podés cambiar)</span><textarea id="tarjeta-texto" class="wa-texto" rows="7" maxlength="1500">${esc(saludo)}</textarea></label>
       <p class="sub">Tocá <b>Mandar por WhatsApp</b>, elegí WhatsApp en la lista y después el chat del cliente.</p>`,
     pie: `<button class="btn btn-wa btn-grande btn-ancho" type="button" id="tarjeta-wa" disabled>${ICONOS.whatsapp} Mandar por WhatsApp</button>`,
   });
-  let elegida = null, pedida = 0;
-  const armar = async (descuento) => {
-    const turno = ++pedida;
-    elegida = null;
-    $('#tarjeta-wa', hoja).disabled = true;
-    if (descuento === null) return;
-    const lienzo = await tarjetaCanvas({ nombre: c.nombre, descuento, validez: cfg.validez });
-    if (turno !== pedida) return;
-    elegida = { lienzo, descuento };
-    $('.recibo-vista', hoja).innerHTML = `<img src="${dataUrlDe(lienzo)}" alt="Tarjeta de cumpleaños" class="recibo-img">`;
-    $('#tarjeta-wa', hoja).disabled = false;
-  };
-  const marcar = (boton) => $$('[data-tarjeta]', hoja).forEach((x) => x.classList.toggle('activo', x === boton));
-  $$('[data-tarjeta]', hoja).forEach((b) => b.addEventListener('click', () => {
-    marcar(b);
-    $('#tarjeta-pct', hoja).value = '';
-    armar(opciones[Number(b.dataset.tarjeta)]);
-  }));
-  $('#tarjeta-pct', hoja).addEventListener('input', (ev) => { marcar(null); armar(descuentoEscrito(ev.target.value)); });
+  const lienzo = await tarjetaCanvas();
+  const vista = $('.recibo-vista', hoja);
+  if (!vista) return;
+  vista.innerHTML = `<img src="${dataUrlDe(lienzo)}" alt="Tarjeta de cumpleaños" class="recibo-img">`;
+  $('#tarjeta-wa', hoja).disabled = false;
   $('#tarjeta-wa', hoja).addEventListener('click', async () => {
-    const { lienzo, descuento } = elegida;
-    const texto = WA.completar(cfg.plantillas.cumple, WA.variables(c, null, { empresa: cfg.empresa, descuento }));
-    const nombre = `Cumple-${String(c.nombre).replace(/[^\w]+/g, '_')}.png`;
-    const ok = await compartirRecibo(lienzo, nombre, 'Tarjeta de cumpleaños', texto);
+    const texto = $('#tarjeta-texto', hoja).value.trim();
+    const ok = await compartirRecibo(lienzo, 'Feliz-cumple.png', 'Saludo de cumpleaños', texto);
     if (!ok) toast('No se pudo abrir el menú de compartir: la imagen quedó guardada en el celular', 'error');
-    datos.avisos.push({ id: uid(), clienteId: c.id, ventaId: null, tipo: 'cumple', vence: null, texto: descuento ? `Tarjeta ${descuento}% de descuento` : 'Tarjeta de saludo', creado: new Date().toISOString(), enviadoPor: sesion.id });
+    datos.avisos.push({ id: uid(), clienteId: c.id, ventaId: null, tipo: 'cumple', vence: null, texto, creado: new Date().toISOString(), enviadoPor: sesion.id });
     guardar();
   });
 }
