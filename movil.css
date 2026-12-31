@@ -174,6 +174,8 @@ a { color: inherit; }
 .segmento button.activo { background: var(--surface); color: var(--primary-ink); box-shadow: var(--shadow); }
 .segmento:has(button:nth-child(3)) { grid-template-columns: repeat(3, 1fr); }
 .segmento:has(button:nth-child(3)) button { font-size: 12.5px; padding: 10px 2px; }
+.segmento:has(button:nth-child(4)) { grid-template-columns: repeat(4, 1fr); }
+.segmento:has(button:nth-child(4)) button { font-size: 11.5px; }
 .resumen-chico { color: var(--ink-2); font-size: 14px; margin: 0 4px 12px; }
 .moroso { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 4px 12px 12px; margin-bottom: 12px; }
 .moroso-cab { box-shadow: none; padding: 10px 0; margin: 0; }
@@ -448,3 +450,9 @@ a { color: inherit; }
 .cartel-item small, .cartel-historial > small { color: var(--muted); }
 .cartel-item button { color: var(--danger); }
 .cartel-previa { z-index: 9100; }
+
+.tarjeta-opciones { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 10px; }
+
+.tarjeta-otro { max-width: 180px; margin: 0 auto 10px; text-align: center; }
+
+.recibo-img[alt="Tarjeta de cumpleaños"] { display: block; max-width: 100%; max-height: 48vh; width: auto; margin: 0 auto; }

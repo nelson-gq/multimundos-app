@@ -4,6 +4,15 @@
 const Guia = (() => {
   const NOVEDADES = [
     {
+      version: '1.9.0',
+      resumen: 'Cumpleaños con tarjeta y descuento',
+      items: [
+        { icono: '🎂', titulo: 'Fecha de nacimiento', texto: 'Se carga en la ficha del cliente, al crearlo o al editarlo.' },
+        { icono: '🎉', titulo: 'Cumpleaños', texto: 'En Avisos, en Cumples, ves quién cumple hoy y en los próximos 30 días.' },
+        { icono: '🎁', titulo: 'Tarjeta con descuento', texto: 'Tocá Saludar, elegí o escribí el porcentaje y mandá la tarjeta con el nombre del cliente por WhatsApp.' },
+      ],
+    },
+    {
       version: '1.8.0',
       resumen: 'Atrasados, edición de cuotas y saludos',
       items: [

@@ -10,6 +10,7 @@
     hoy: { titulo: 'Vence hoy', descripcion: 'Recordar el pago en la semana del vencimiento' },
     atraso: { titulo: 'Cuota atrasada', descripcion: 'Para atrasados y morosos' },
     cobro: { titulo: 'Comprobante de cobro', descripcion: 'Al registrar un cobro' },
+    cumple: { titulo: 'Cumpleaños', descripcion: 'Saludo y descuento en su día' },
   };
 
   const PLANTILLAS = {
@@ -34,12 +35,16 @@
       'Producto: {articulo} · Cuotas pagas: {cuotas_pagadas}/{cuotas}\n' +
       'Saldo pendiente: *{saldo}*{proximo_texto}\n' +
       '¡Gracias! — *{empresa}*',
+    cumple:
+      '¡Feliz cumpleaños, {nombre}! 🎂🎉\n' +
+      'Desde *{empresa}* te deseamos un gran día.{regalo}',
   };
 
   const VARIABLES = [
     ['nombre', 'Nombre (solo el primero)'],
     ['nombre_completo', 'Nombre y apellido'],
     ['nt', 'Número de tarjeta'],
+    ['regalo', 'Frase del descuento (cumpleaños)'],
     ['empresa', 'Nombre del negocio'],
     ['articulo', 'Artículo o producto'],
     ['plan', 'Plan (semanal, quincenal, mensual)'],
@@ -99,6 +104,7 @@
       nombre_completo: nombreCompleto,
       nt: cliente?.nt ?? '',
       empresa: o.empresa || 'Multimundos',
+      regalo: o.descuento ? `\nPara festejarlo, tenés un *${o.descuento}% de descuento* en tu próxima compra. 🎁` : '',
     };
     if (venta) {
       const hoy = o.hoy || MM.hoy();

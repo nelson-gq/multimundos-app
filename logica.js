@@ -221,7 +221,20 @@
     }).join(' ');
   }
 
-  const MM = { presentable, DIAS, configurarCierre, textoCierre, horaCierre, nombreDia, fechaEfectiva, semanaActual, cobroEnSemanaAbierta, PLANES, hoy, sumarDias, sumarMeses, diasEntre, vencimiento, ultimoCierre, semana, resumenSemanas, cambiarCuotas, estadoVenta, leerNumero, aFecha, aTexto };
+  // Próximo cumpleaños desde "desde" (hoy): fecha, días que faltan y edad que cumple. El 29/2 se festeja el 28 los años comunes.
+  function cumple(nacimiento, desde) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(nacimiento || '');
+    if (!m) return null;
+    const base = desde || hoy();
+    const [, anio, mes, dia] = m.map(Number);
+    for (let a = Number(base.slice(0, 4)); ; a++) {
+      const d = Math.min(dia, new Date(a, mes, 0).getDate());
+      const f = `${a}-${String(mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      if (f >= base) return { fecha: f, dias: diasEntre(base, f), edad: a - anio };
+    }
+  }
+
+  const MM = { cumple, presentable, DIAS, configurarCierre, textoCierre, horaCierre, nombreDia, fechaEfectiva, semanaActual, cobroEnSemanaAbierta, PLANES, hoy, sumarDias, sumarMeses, diasEntre, vencimiento, ultimoCierre, semana, resumenSemanas, cambiarCuotas, estadoVenta, leerNumero, aFecha, aTexto };
   if (typeof module !== 'undefined' && module.exports) module.exports = MM;
   else global.MM = MM;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -29,7 +29,7 @@
   /* ---------- Formato del programa <-> formato de la base ---------- */
   const MAPA = {
     clientes: [['id', 'id'], ['nt', 'nt'], ['nombre', 'nombre'], ['direccion', 'direccion'], ['telefono', 'telefono'],
-      ['vendedorId', 'vendedor_id'], ['wa', 'wa'], ['creado', 'creado'], ['cargadoPor', 'cargado_por']],
+      ['vendedorId', 'vendedor_id'], ['wa', 'wa'], ['nacimiento', 'nacimiento'], ['creado', 'creado'], ['cargadoPor', 'cargado_por']],
     ventas: [['id', 'id'], ['clienteId', 'cliente_id'], ['articulo', 'articulo'], ['fecha', 'fecha'], ['plan', 'plan'],
       ['cuotas', 'cuotas'], ['monto', 'monto'], ['saldoInicial', 'saldo_inicial'], ['primerVenc', 'primer_venc'],
       ['adelanto', 'adelanto'], ['prestado', 'prestado'], ['creado', 'creado'], ['cargadoPor', 'cargado_por']],
@@ -41,7 +41,7 @@
   const NULABLES = new Set(['vendedor_id', 'primer_venc']); // se mandan aunque estén vacíos (para poder borrarlos)
   const NUMEROS = new Set(['cuotas', 'monto', 'saldo_inicial', 'adelanto', 'prestado']);
   // Columnas nuevas que pueden faltar en la nube (si no se corrió su SQL, se sube sin ellas y nada se bloquea)
-  const OPCIONALES = { ventas: ['adelanto', 'prestado'], clientes: ['wa'] };
+  const OPCIONALES = { ventas: ['adelanto', 'prestado'], clientes: ['wa', 'nacimiento'] };
   const sinOpcionales = (tabla, fila) => { const r = { ...fila }; for (const c of OPCIONALES[tabla] || []) delete r[c]; return r; };
   const ORDEN = ['clientes', 'ventas', 'pagos', 'avisos', 'gastos'];
   const POSTERIORES = new Set(['avisos', 'gastos']); // tablas que pueden no estar en la nube o en una copia vieja // al subir: primero el cliente, después la venta, después el cobro
@@ -55,6 +55,7 @@
       // El adelanto solo viaja si hay (así las bases sin la columna nueva siguen andando)
       if ((rem === 'adelanto' || rem === 'prestado') && !(Number(v) > 0)) continue; // ídem el monto prestado de los créditos
       if (rem === 'wa' && !v) continue; // la marca de WhatsApp solo viaja si hay una
+      if (rem === 'nacimiento' && !v) continue; // ídem la fecha de nacimiento
       if (v === undefined || v === null) { if (NULABLES.has(rem)) r[rem] = null; continue; }
       if (NUMEROS.has(rem)) v = Number(v);
       r[rem] = v;
@@ -101,6 +102,7 @@
       const fc = aRemoto('clientes', c);
       // Si antes tenía marca de WhatsApp en la nube y ahora no, se manda vacío para borrarla
       if (fc.wa === undefined && /"wa":/.test(ctx.sync.base['clientes:' + c.id] || '')) fc.wa = '';
+      if (fc.nacimiento === undefined && /"nacimiento":"/.test(ctx.sync.base['clientes:' + c.id] || '')) fc.nacimiento = null;
       m.set('clientes:' + c.id, fc);
     }
     for (const v of ctx.datos.ventas) {
@@ -156,7 +158,7 @@
     let cambio = false;
     // Si la nube rechazó algo por una columna nueva todavía no creada (adelanto, wa), se reintenta todo lo rechazado:
     // ahora se sube sin esa columna y lo que dependía de eso ya puede seguir.
-    if (Object.values(ctx.sync.rechazados).some((x) => /adelanto|prestado|'wa'/i.test(x.error || ''))) { ctx.sync.rechazados = {}; cambio = true; }
+    if (Object.values(ctx.sync.rechazados).some((x) => /adelanto|prestado|'wa'|nacimiento|avisos_tipo_check/i.test(x.error || ''))) { ctx.sync.rechazados = {}; cambio = true; }
     for (const tabla of ORDEN) {
       const altas = lista.filter((x) => x.tabla === tabla && !x.borrar);
       for (let i = 0; i < altas.length; i += 200) {
@@ -172,7 +174,7 @@
               filas.forEach((x) => { if (opc.some((c) => x.fila[c] !== undefined)) x.parcial = true; });
               if (filas.some((x) => x.parcial)) ultimoError = tabla === 'ventas'
                 ? 'Falta correr el SQL del adelanto o de los créditos en Supabase: esos montos de algunas ventas todavía no se suben a la nube.'
-                : 'Falta correr el SQL de la marca de WhatsApp en Supabase: esa marca todavía no se sube a la nube.';
+                : 'Falta correr un SQL en Supabase (marca de WhatsApp o cumpleaños): esos datos todavía no se suben a la nube.';
             }
           }
           return r;

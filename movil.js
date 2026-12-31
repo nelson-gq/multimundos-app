@@ -3,7 +3,7 @@
 // y los mensajes de WhatsApp (whatsapp.js). Funciona sin señal y sube lo cargado cuando vuelve.
 'use strict';
 
-const VERSION_MOVIL = '1.8.0';
+const VERSION_MOVIL = '1.9.0';
 // En el APK (Capacitor) la app corre dentro de Android: los enlaces se abren en sus apps y la huella usa la caja fuerte del celular
 const NATIVO = !!window.Capacitor?.isNativePlatform?.();
 const PLUGIN = (n) => window.Capacitor?.Plugins?.[n];
@@ -352,7 +352,7 @@ function configWA() {
 }
 const avisosDe = (clienteId) => datos.avisos.filter((a) => a.clienteId === clienteId).sort((a, b) => (b.creado || '').localeCompare(a.creado || ''));
 const avisoPrevio = ({ clienteId, ventaId, tipo, vence }) =>
-  avisosDe(clienteId).find((a) => a.tipo === tipo && (!ventaId || a.ventaId === ventaId) && (tipo !== 'hoy' || a.vence === vence));
+  avisosDe(clienteId).find((a) => a.tipo === tipo && (tipo !== 'cumple' || new Date(a.creado).getFullYear() === new Date().getFullYear()) && (!ventaId || a.ventaId === ventaId) && (tipo !== 'hoy' || a.vence === vence));
 
 /* =========================================================
    Estado de la pantalla
@@ -848,6 +848,7 @@ function pintarFicha(cont) {
     <div class="ficha-info">
       <div><span>Dirección</span><b>${esc(c.direccion || '—')}</b></div>
       <div><span>Teléfono</span><b>${esc(c.telefono || '—')}</b> ${waInsignia(c)}</div>
+      ${c.nacimiento ? `<div><span>Nacimiento</span><b>🎂 ${fecha(c.nacimiento)}</b></div>` : ''}
       <div><span>Saldo total</span><b>${pesos(r.saldo)}</b></div>
       <div><span>Deuda</span><b class="${r.deuda > 0 ? 'rojo' : ''}">${pesos(r.deuda)}</b></div>
     </div>
@@ -913,11 +914,31 @@ function pintarMorosos(cont) {
   grupos.atrasado.sort(porAtraso);
   grupos.hoy.sort((a, b) => (a.e.proximoVenc || '').localeCompare(b.e.proximoVenc || ''));
   const tab = ui.tabMorosos === 'morosos' ? 'moroso' : ui.tabMorosos;
+  const cumples = clientesVisibles().map((c) => ({ c, k: MM.cumple(c.nacimiento) })).filter((x) => x.k && x.k.dias <= 30)
+    .sort((a, b) => a.k.dias - b.k.dias || a.c.nombre.localeCompare(b.c.nombre));
+  const segmento = `<div class="segmento">${[['hoy', 'Vencen hoy', grupos.hoy], ['atrasado', 'Atrasados', grupos.atrasado], ['moroso', 'Morosos', grupos.moroso], ['cumple', 'Cumples', cumples]].map(([k, t, g]) =>
+    `<button class="${tab === k ? 'activo' : ''}" data-accion="tab-morosos" data-tab="${k}">${t} (${g.length})</button>`).join('')}</div>`;
+  if (tab === 'cumple') {
+    cont.innerHTML = `${segmento}<div class="resumen-chico">Cumpleaños de hoy y de los próximos 30 días.</div>
+      ${cumples.length ? cumples.map(({ c, k }) => {
+        const previo = avisoPrevio({ clienteId: c.id, tipo: 'cumple' });
+        return `
+        <article class="moroso">
+          <button class="moroso-cab" data-accion="ficha" data-id="${esc(c.id)}">
+            <span class="nt">${esc(c.nt)}</span>
+            <span class="cliente-txt"><b>${esc(c.nombre)}</b><small>${k.dias === 0 ? 'Hoy 🎂' : fechaDia(k.fecha)} · cumple ${k.edad}</small></span>
+            ${ICONOS.chev}
+          </button>
+          ${previo ? `<div class="moroso-datos"><small class="sub">Saludo enviado el ${fechaCorta(diaLocal(previo.creado))}</small></div>` : ''}
+          ${puedeCargar() ? `<div class="venta-botones">${WA.numeroDe(c) ? `<button class="btn btn-wa-sec ${previo ? 'hecho' : ''}" data-accion="whatsapp" data-cliente="${esc(c.id)}" data-tipo="cumple">${ICONOS.whatsapp} Saludar</button>` : '<span class="sub">Sin celular válido</span>'}</div>` : ''}
+        </article>`;
+      }).join('') : '<div class="vacio">No hay cumpleaños en los próximos 30 días.</div>'}`;
+    return;
+  }
   const lista = grupos[tab] || grupos.moroso;
   const deuda = lista.reduce((s, x) => s + x.e.deuda, 0);
   cont.innerHTML = `
-    <div class="segmento">${[['hoy', 'Vencen hoy'], ['atrasado', 'Atrasados'], ['moroso', 'Morosos']].map(([k, t]) =>
-      `<button class="${tab === k ? 'activo' : ''}" data-accion="tab-morosos" data-tab="${k}">${t} (${grupos[k].length})</button>`).join('')}</div>
+    ${segmento}
     <div class="resumen-chico">${tab === 'hoy' ? 'Cuotas de esta semana: tienen tiempo hasta el cierre.'
     : `${tab === 'atrasado' ? 'No pagaron antes del cierre (hasta 14 días)' : 'Más de 14 días de atraso'} · deuda total <b>${pesos(deuda)}</b>`}</div>
     ${lista.length ? lista.map(({ c, v, e }) => {
@@ -1688,6 +1709,7 @@ function formWhatsApp({ clienteId, ventaId, tipo, pago } = {}) {
   if (!puedeVerCliente(c)) return;
   const numeroWA = WA.numeroDe(c);
   if (!numeroWA) return toast(c.wa === 'no' ? 'Este cliente está marcado como sin WhatsApp (se cambia en Editar)' : 'El teléfono de este cliente no sirve para WhatsApp', 'error');
+  if (tipo === 'cumple') return abrirSaludo(c.id);
   const ventas = ventasDe(c.id);
   let venta = ventaId ? buscarVenta(ventaId) : null;
   if (!venta && tipo !== 'bienvenida') venta = ventas.find((v) => MM.estadoVenta(v).estado !== 'cancelada') || ventas[0] || null;
@@ -1697,7 +1719,7 @@ function formWhatsApp({ clienteId, ventaId, tipo, pago } = {}) {
   }
   const cfg = configWA();
   const yaBienvenida = !!avisoPrevio({ clienteId: c.id, tipo: 'bienvenida' });
-  const tipos = Object.entries(WA.TIPOS).filter(([k]) => (k === 'bienvenida' || venta) && (k !== 'cobro' || pago || (venta && venta.pagos.length)));
+  const tipos = Object.entries(WA.TIPOS).filter(([k]) => (k === 'cumple' ? !!c.nacimiento : (k === 'bienvenida' || venta) && (k !== 'cobro' || pago || (venta && venta.pagos.length))));
   const hoja = abrirHoja({
     titulo: 'Mensaje de WhatsApp',
     sub: `${esc(c.nombre)} · ${esc(WA.telefonoLegible(numeroWA))}`,
@@ -1721,24 +1743,24 @@ function formWhatsApp({ clienteId, ventaId, tipo, pago } = {}) {
     const t = f.tipo.value;
     const v = ventaElegida();
     const ultimoPago = pago || v?.pagos.slice().sort((a, b) => (a.creado || '').localeCompare(b.creado || '')).at(-1);
-    const vars = WA.variables(c, t === 'bienvenida' ? null : v, { empresa: cfg.empresa, tipo: t, pago: t === 'cobro' ? ultimoPago : null });
+    const vars = WA.variables(c, t === 'bienvenida' || t === 'cumple' ? null : v, { empresa: cfg.empresa, tipo: t, pago: t === 'cobro' ? ultimoPago : null });
     let texto = WA.completar(cfg.plantillas[t], vars);
     $('#con-bienvenida', form).hidden = t !== 'venta';
     if (t === 'venta' && f.bienvenida.checked) texto = WA.completar(cfg.plantillas.bienvenida, vars) + '\n\n' + texto;
     f.texto.value = texto;
     const e = v ? MM.estadoVenta(v) : null;
-    const previo = avisoPrevio({ clienteId: c.id, ventaId: t === 'bienvenida' ? null : v?.id, tipo: t, vence: e?.proximoVenc });
+    const previo = avisoPrevio({ clienteId: c.id, ventaId: t === 'bienvenida' || t === 'cumple' ? null : v?.id, tipo: t, vence: e?.proximoVenc });
     $('#wa-previo', form).innerHTML = previo
       ? `<div class="aviso aviso-naranja">Este mensaje ya se mandó el ${fechaCorta(diaLocal(previo.creado))} a las ${hora(previo.creado)} (${esc(nombreUsuario(previo.enviadoPor))}).</div>` : '';
   };
-  f.tipo.addEventListener('change', armar);
+  f.tipo.addEventListener('change', () => (f.tipo.value === 'cumple' ? abrirSaludo(c.id) : armar()));
   f.venta?.addEventListener('change', armar);
   f.bienvenida.addEventListener('change', armar);
   armar();
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const t = f.tipo.value;
-    const v = t === 'bienvenida' ? null : ventaElegida();
+    const v = t === 'bienvenida' || t === 'cumple' ? null : ventaElegida();
     const texto = f.texto.value.trim();
     if (!texto) return mostrarError(form, 'El mensaje está vacío.', 'texto');
     const ahora = new Date().toISOString();
@@ -1781,6 +1803,7 @@ function formCliente(clienteId) {
       <form id="f-cliente" class="form" autocomplete="off" novalidate>
         <label class="campo"><span>Nombre y apellido *</span><input name="nombre" maxlength="80" autocapitalize="words" value="${esc(c?.nombre)}"></label>
         <label class="campo"><span>Dirección</span><input name="direccion" maxlength="120" autocapitalize="words" value="${esc(c?.direccion)}"></label>
+        <label class="campo"><span>Fecha de nacimiento</span><input name="nacimiento" type="date" min="1900-01-01" max="${MM.hoy()}" value="${esc(c?.nacimiento)}"></label>
         <label class="campo"><span>Teléfono celular</span><input name="telefono" type="tel" inputmode="tel" maxlength="30" placeholder="Ej: 249 401-0249" value="${esc(c?.telefono)}"><small id="ayuda-tel" class="sub"></small></label>
         <div class="campo wa-estado"><span>¿Ese número tiene WhatsApp?</span>
           <select name="wa">
@@ -1839,7 +1862,7 @@ function formCliente(clienteId) {
     if (repetido) return mostrarError(form, `El NT ${ntLimpio} ya es de ${repetido.nombre}. Usá otro (el ${ntLibre(cartera)} está libre).`, 'nt');
     if (c) {
       const cambioCartera = (c.vendedorId || null) !== cartera;
-      Object.assign(c, { nombre: MM.presentable(nombre), nt: ntLimpio, direccion: MM.presentable(f.direccion.value), telefono: f.telefono.value.trim(), wa: f.telefono.value.trim() ? f.wa.value : '', vendedorId: cartera });
+      Object.assign(c, { nombre: MM.presentable(nombre), nt: ntLimpio, direccion: MM.presentable(f.direccion.value), telefono: f.telefono.value.trim(), wa: f.telefono.value.trim() ? f.wa.value : '', nacimiento: f.nacimiento.value, vendedorId: cartera });
       cerrarHoja();
       guardar();
       toast(cambioCartera ? `Cliente pasado a la cartera de ${cartera ? nombreUsuario(cartera) : 'nadie (sin vendedor)'}` : 'Cliente actualizado');
@@ -1847,7 +1870,7 @@ function formCliente(clienteId) {
     }
     const id = uid();
     datos.clientes.push({
-      id, nombre: MM.presentable(nombre), nt: ntLimpio, direccion: MM.presentable(f.direccion.value), telefono: f.telefono.value.trim(), wa: f.telefono.value.trim() ? f.wa.value : '',
+      id, nombre: MM.presentable(nombre), nt: ntLimpio, direccion: MM.presentable(f.direccion.value), telefono: f.telefono.value.trim(), wa: f.telefono.value.trim() ? f.wa.value : '', nacimiento: f.nacimiento.value,
       vendedorId: cartera, creado: new Date().toISOString(), cargadoPor: sesion.id,
     });
     const seguir = f.seguir.checked;
